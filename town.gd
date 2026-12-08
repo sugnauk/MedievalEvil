@@ -1,227 +1,716 @@
 extends Node3D
-
+# Medieval Evil: original, self-contained isometric crime sandbox.
+const SAVE = "user://medieval_evil.cfg"
+const LIMIT = 39
+const INK = Color("#202c35")
+const CLOTHES = [Color("#46678c"),Color("#4c9d88"),Color("#a34b43"),Color("#766398"),Color("#bd9b58")]
+const ROLES = ["Outlaw","Merchant","Guard","Monk","Noble"]
+const CONTRACTS = [
+	["The Tax Collector", "Market", Vector2(-18,-14), 120, 0],
+	["The Harbour Master", "Docks", Vector2(23,19), 180, 1],
+	["The Abbot", "Abbey", Vector2(-25,23), 240, 3],
+	["The Captain", "Barracks", Vector2(24,-17), 320, 2],
+	["The Treasurer", "Palace", Vector2(-10,-32), 420, 4],
+	["The Spymaster", "Palace", Vector2(10,-32), 520, 4],
+	["The Lord Regent", "Palace", Vector2(0,-33), 700, 4],
+	["The King", "Palace", Vector2(0,-33), 1000, 4]
+]
 var player: Node3D
 var camera: Camera3D
+var sun: DirectionalLight3D
+var ambient: Environment
 var hud: Label
+var objective_label: Label
+var toast: Label
+var action_label: Label
+var map_label: Label
+var menu: PanelContainer
+var menu_text: Label
+var health_bar: ProgressBar
+var heat_bar: ProgressBar
 var guards: Array = []
+var citizens: Array = []
 var walls: Array[Rect2] = []
-var civilians: Array = []
+var houses: Array = []
+var objects: Array = []
 var target: Node3D
-var disguise: Node3D
-var hideout: Node3D
-var loot: Node3D
-var heat := 0.0
-var gold := 0
-var health := 100.0
-var dressed := false
-var contract_done := false
-var finished := false
-var notice := "Find the merchant's outfit or explore the town."
-var cooldown := 0.0
-var angle := 0.0
+var target_marker: Label3D
+var nav = AStarGrid2D.new()
+var gold = 0
+var infamy = 0
+var completed = 0
+var upgrades = [0,0,0]
+var unlocked = [true,false,false,false,false]
+var outfit = 0
+var health = 100.0
+var heat = 0.0
+var stamina = 100.0
+var clock_time = 8.0
+var contract_active = false
+var target_down = false
+var free_job = false
+var reward = 0
+var angle = 0.0
+var attack_cd = 0.0
+var dodge_cd = 0.0
+var block_time = 0.0
+var incident_time = 0.0
+var message_timer = 0.0
+var notice = ""
+var paused_menu = false
+var caught = false
+var active_zone = ""
+var rng = RandomNumberGenerator.new()
+var event_name = "Market day"
+var event_hour = 10.0
+var backup_timer = 0.0
+var last_seen = Vector3.ZERO
+var search_time = 0.0
+var run_loot = 0
+var map_open = false
+var minimap: Control
+var minimap_draw: Node2D
 
-func mesh_box(parent: Node3D, pos: Vector3, size: Vector3, color: Color) -> MeshInstance3D:
-	var m := MeshInstance3D.new()
-	var b := BoxMesh.new()
+func box(p: Node3D, pos: Vector3, size: Vector3, color: Color) -> MeshInstance3D:
+	var m = MeshInstance3D.new()
+	var b = BoxMesh.new()
 	b.size = size
 	m.mesh = b
-	var mat := StandardMaterial3D.new()
+	var mat = StandardMaterial3D.new()
 	mat.albedo_color = color
+	mat.roughness = 0.95
 	m.material_override = mat
-	parent.add_child(m)
+	p.add_child(m)
 	m.position = pos
 	return m
 
-func actor(pos: Vector3, color: Color) -> Node3D:
-	var n := Node3D.new()
+func sign3(p: Node3D, txt: String, pos: Vector3, col: Color = Color.WHITE) -> Label3D:
+	var l = Label3D.new()
+	l.text = txt
+	l.font_size = 42
+	l.pixel_size = 0.018
+	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	l.modulate = col
+	l.outline_size = 10
+	p.add_child(l)
+	l.position = pos
+	return l
+
+func actor(pos: Vector3, col: Color, kind: String = "civilian") -> Node3D:
+	var n = Node3D.new()
 	add_child(n)
 	n.position = pos
-	mesh_box(n, Vector3(0,0.55,0),Vector3(0.65,0.9,0.45),color)
-	mesh_box(n,Vector3(0,1.15,0),Vector3(0.44,0.44,0.44),Color("#d4ad88"))
-	mesh_box(n,Vector3(0,1.43,0),Vector3(0.55,0.15,0.55),color.darkened(0.3))
+	box(n,Vector3(0,0.76,0),Vector3(0.62,0.72,0.43),col)
+	box(n,Vector3(0,1.31,0),Vector3(0.43,0.43,0.42),Color("#d4ad88"))
+	box(n,Vector3(0,1.55,0),Vector3(0.53,0.15,0.54),Color("#55463a") if kind!="guard" else Color("#88939a"))
+	for s in [-1,1]:
+		box(n,Vector3(s*0.2,0.25,0),Vector3(0.24,0.48,0.27),Color("#36343a"))
+		box(n,Vector3(s*0.4,0.78,0),Vector3(0.17,0.59,0.21),col.darkened(0.12))
+	box(n,Vector3(0,0.48,0),Vector3(0.65,0.10,0.46),Color("#513d2a"))
+	if kind=="guard":
+		box(n,Vector3(0.52,0.8,0),Vector3(0.08,1.1,0.12),Color("#bbc1c2"))
+		box(n,Vector3(-0.44,0.72,0.14),Vector3(0.12,0.64,0.54),Color("#854039"))
 	return n
 
-func house(x: float,z: float,w: float,d: float) -> void:
-	var h := 2.8
-	mesh_box(self,Vector3(x,h/2,z),Vector3(w,h,d),Color("#b1a084"))
-	var roof := mesh_box(self,Vector3(x,h+0.35,z),Vector3(w+0.5,0.75,d+0.5),Color("#674338"))
-	mesh_box(self,Vector3(x,0.9,z+d/2+0.02),Vector3(0.75,1.8,0.07),Color("#47372b"))
-	for xx in [-1,1]:
-		mesh_box(self,Vector3(x+xx*w*0.30,1.9,z+d/2+0.03),Vector3(0.55,0.65,0.08),Color("#403d36"))
+func house(x: float,z: float,w: float,d: float,style: int) -> void:
+	var n = Node3D.new()
+	add_child(n)
+	n.position = Vector3(x,0,z)
+	var h = 2.6+float(style%3)*0.6
+	var wall_col = [Color("#bda985"),Color("#a4a09a"),Color("#b59875"),Color("#9a9890")][style%4]
+	box(n,Vector3(0,h/2,0),Vector3(w,h,d),wall_col)
+	var roof = box(n,Vector3(0,h+0.36,0),Vector3(w+0.5,0.7,d+0.5),Color("#6e473d") if style%2==0 else Color("#48565c"))
+	for side in [-1,1]:
+		for xx in [-1,0,1]:
+			box(n,Vector3(xx*w*0.42,h/2,side*(d/2+0.025)),Vector3(0.13,h,0.07),Color("#584637"))
+		box(n,Vector3(0,h*0.66,side*(d/2+0.04)),Vector3(w,0.14,0.1),Color("#584637"))
+		for xx in [-1,1]:
+			box(n,Vector3(xx*w*0.27,h*0.79,side*(d/2+0.07)),Vector3(0.60,0.52,0.08),Color("#464c4d"))
+	box(n,Vector3(0,0.85,d/2+0.07),Vector3(0.85,1.7,0.12),Color("#4b372c"))
+	box(n,Vector3(w*0.3,h+0.85,d*0.2),Vector3(0.6,1.2,0.6),Color("#77766b"))
 	walls.append(Rect2(x-w/2,z-d/2,w,d))
+	houses.append({"node":n,"roof":roof})
 
-func _ready() -> void:
-	var sun := DirectionalLight3D.new()
-	add_child(sun)
-	sun.rotation_degrees = Vector3(-55,-35,0)
-	sun.shadow_enabled = true
-	var env := WorldEnvironment.new()
-	var e := Environment.new()
-	e.background_mode = Environment.BG_COLOR
-	e.background_color = Color("#26322f")
-	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color("#d3d8c4")
-	e.ambient_light_energy = 0.65
-	env.environment = e
-	add_child(env)
-	mesh_box(self,Vector3(0,-0.15,0),Vector3(48,0.3,48),Color("#77776b"))
-	for x in range(-22,23,2):
-		for z in range(-22,23,2):
-			mesh_box(self,Vector3(x,0.01,z),Vector3(1.92,0.035,1.92),Color("#858377").darkened(float(abs(x*13+z*7)%5)*0.018))
-	for p in [Vector2(-15,-13),Vector2(-6,-13),Vector2(5,-13),Vector2(15,-13),Vector2(-15,0),Vector2(15,0),Vector2(-15,13),Vector2(-6,13),Vector2(6,13),Vector2(15,13)]:
-		house(p.x,p.y,6,7)
-	for x in [-9,0,9]:
-		mesh_box(self,Vector3(x,0.5,-3),Vector3(2,1,1.3),Color("#795d3c"))
-		mesh_box(self,Vector3(x,2.0,-3),Vector3(2.5,0.2,1.8),Color("#8e5144"))
-		walls.append(Rect2(x-1,-3.65,2,1.3))
-	player = actor(Vector3(0,0,19),Color("#314c68"))
-	target = actor(Vector3(1,0,-19),Color("#b58c38"))
-	disguise = mesh_box(self,Vector3(-9,0.35,6),Vector3(0.8,0.7,0.8),Color("#50958a"))
-	loot = mesh_box(self,Vector3(9,0.35,6),Vector3(0.8,0.7,0.8),Color("#d8a846"))
-	hideout = mesh_box(self,Vector3(0,0.06,21),Vector3(3,0.12,2),Color("#4e916a"))
-	for i in range(6):
-		var x := float(-10+i*4)
-		var n := actor(Vector3(x,0,-7),Color("#9b4440"))
-		guards.append({"node":n,"a":Vector3(x,0,-7),"b":Vector3(x,0,8),"goal":Vector3(x,0,8),"face":Vector3.FORWARD})
-	for i in range(12):
-		var x := float(-10+(i%6)*4)
-		var z := float(3+(i/6)*4)
-		var n := actor(Vector3(x,0,z),Color("#a19a79"))
-		civilians.append({"node":n,"a":Vector3(x,0,z),"b":Vector3(x+1.5,0,z+2),"goal":Vector3(x+1.5,0,z+2)})
-	camera = Camera3D.new()
-	add_child(camera)
-	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = 23
-	camera.current = true
-	var layer := CanvasLayer.new()
-	add_child(layer)
-	var panel := ColorRect.new()
-	panel.color = Color(0.035,0.045,0.05,0.85)
-	panel.size = Vector2(850,112)
-	layer.add_child(panel)
-	hud = Label.new()
-	hud.position = Vector2(14,10)
-	hud.add_theme_font_size_override("font_size",18)
-	layer.add_child(hud)
-	update_camera()
+func point_of_interest(pos: Vector3, title: String, color: Color, kind: String, val: int=0) -> void:
+	var n = Node3D.new()
+	add_child(n)
+	n.position = pos
+	box(n,Vector3(0,0.15,0),Vector3(1.65,0.30,1.65),color.darkened(0.35))
+	box(n,Vector3(0,0.48,0),Vector3(0.75,0.65,0.75),color)
+	sign3(n,title,Vector3(0,2.1,0),color.lightened(0.35))
+	objects.append({"node":n,"type":kind,"val":val,"name":title,"used":false})
+
+func plaza(x: float,z: float,title: String,col: Color) -> void:
+	box(self,Vector3(x,0.025,z),Vector3(13,0.04,13),col)
+	var n = Node3D.new()
+	add_child(n)
+	n.position=Vector3(x,0,z)
+	sign3(n,title,Vector3(0,3.4,0),Color("#e2ce9e"))
+
+func build_city() -> void:
+	box(self,Vector3(0,-0.22,0),Vector3(80,0.4,80),Color("#777a70"))
+	for x in range(-36,37,4):
+		for z in range(-36,37,4):
+			box(self,Vector3(x,-0.005,z),Vector3(3.94,0.04,3.94),Color("#858479").darkened(float(abs(x*19+z*13)%7)*0.018))
+	plaza(-18,-14,"MARKET",Color("#91836a"))
+	plaza(23,19,"DOCKS",Color("#777d70"))
+	plaza(-25,23,"ABBEY",Color("#8e8a7b"))
+	plaza(24,-17,"BARRACKS",Color("#777b80"))
+	plaza(0,-32,"PALACE",Color("#a29b87"))
+	plaza(0,30,"OLD TOWN",Color("#8a806d"))
+	var layout = [
+		[-31,-29,8,7],[-19,-29,7,7],[19,-29,7,7],[31,-29,8,7],
+		[-33,-13,6,10],[-6,-18,6,8],[7,-18,6,8],[34,-15,6,8],
+		[-32,1,7,8],[-18,1,8,6],[-5,-3,7,6],[8,-3,7,6],[21,1,7,8],[34,1,6,8],
+		[-33,13,6,7],[-11,15,7,8],[4,13,7,8],[15,11,5,6],[34,13,6,8],
+		[-33,34,6,6],[-17,34,7,6],[-7,21,5,5],[9,25,6,7],[24,34,7,6],[34,33,6,6]
+	]
+	for i in range(layout.size()):
+		var a = layout[i]
+		house(a[0],a[1],a[2],a[3],i)
+	for x in [-36,-28,-20,-12,-4,4,12,20,28,36]:
+		box(self,Vector3(x,0.75,-38.7),Vector3(7.8,1.5,0.5),Color("#65665c"))
+	for x in [18,23,28]:
+		box(self,Vector3(x,0.12,38),Vector3(3,0.3,3.3),Color("#6f543b"))
+	box(self,Vector3(26,-0.12,39.1),Vector3(26,0.12,1.5),Color("#446c75"))
+	point_of_interest(Vector3(0,0,31),"SAFEHOUSE",Color("#59a978"),"home")
+	point_of_interest(Vector3(-18,0,-8),"CONTRACT BOARD",Color("#d2a65e"),"board")
+	point_of_interest(Vector3(-24,0,-9),"MERCHANT",CLOTHES[1],"outfit",1)
+	point_of_interest(Vector3(24,0,-10),"GUARD OUTFIT",CLOTHES[2],"outfit",2)
+	point_of_interest(Vector3(-23,0,17),"MONK ROBE",CLOTHES[3],"outfit",3)
+	point_of_interest(Vector3(0,0,-26),"NOBLE COAT",CLOTHES[4],"outfit",4)
+	point_of_interest(Vector3(3,0,31),"FENCE / SHOP",Color("#c89a52"),"shop")
+	point_of_interest(Vector3(-3,0,31),"HEALER",Color("#a9cd9a"),"heal")
+	for p in [Vector2(-19,-18),Vector2(27,20),Vector2(-27,27),Vector2(27,-20),Vector2(14,32),Vector2(-27,6),Vector2(13,3),Vector2(-12,25)]:
+		point_of_interest(Vector3(p.x,0,p.y),"Stash",Color("#cba34e"),"loot",rng.randi_range(20,55))
 
 func clear_at(p: Vector3) -> bool:
-	if abs(p.x)>23 or abs(p.z)>23:
-		return false
+	if abs(p.x)>LIMIT or abs(p.z)>LIMIT: return false
 	for r in walls:
-		if r.grow(0.42).has_point(Vector2(p.x,p.z)):
-			return false
+		if r.grow(0.43).has_point(Vector2(p.x,p.z)): return false
 	return true
 
-func move_actor(n: Node3D, delta_pos: Vector3) -> void:
-	var p := n.position
-	var q := p+Vector3(delta_pos.x,0,0)
+func build_nav() -> void:
+	nav.region = Rect2i(-LIMIT,-LIMIT,LIMIT*2+1,LIMIT*2+1)
+	nav.cell_size = Vector2.ONE
+	nav.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	nav.update()
+	for x in range(-LIMIT,LIMIT+1):
+		for z in range(-LIMIT,LIMIT+1):
+			if not clear_at(Vector3(x,0,z)): nav.set_point_solid(Vector2i(x,z))
+
+func cell(p: Vector3) -> Vector2i:
+	return Vector2i(clampi(roundi(p.x),-LIMIT,LIMIT),clampi(roundi(p.z),-LIMIT,LIMIT))
+
+func closest_cell(p: Vector3) -> Vector2i:
+	var c = cell(p)
+	if not nav.is_point_solid(c): return c
+	for radius in range(1,5):
+		for x in range(-radius,radius+1):
+			for z in range(-radius,radius+1):
+				var q = c+Vector2i(x,z)
+				if nav.region.has_point(q) and not nav.is_point_solid(q): return q
+	return c
+
+func move_actor(n: Node3D, v: Vector3) -> void:
+	var p = n.position
+	var q = p+Vector3(v.x,0,0)
 	if clear_at(q): p=q
-	q=p+Vector3(0,0,delta_pos.z)
+	q=p+Vector3(0,0,v.z)
 	if clear_at(q): p=q
 	n.position=p
+	if v.length_squared()>0.0001:
+		n.rotation.y=atan2(v.x,v.z)
+		var stride = sin(Time.get_ticks_msec()*0.016)*0.27
+		if n.get_child_count()>4:
+			n.get_child(3).rotation.x=stride
+			n.get_child(5).rotation.x=-stride
 
-func near(n: Node3D, radius: float=2.0) -> bool:
-	return is_instance_valid(n) and player.position.distance_to(n.position)<radius
-
-func visible_between(a: Vector3,b: Vector3) -> bool:
-	for i in range(1,12):
-		if not clear_at(a.lerp(b,float(i)/12.0)):
-			return false
+func line_clear(a: Vector3,b: Vector3) -> bool:
+	var steps = maxi(2,ceili(a.distance_to(b)*2))
+	for i in range(1,steps):
+		if not clear_at(a.lerp(b,float(i)/steps)): return false
 	return true
 
-func update_camera() -> void:
-	var offset := Vector3(14,22,14).rotated(Vector3.UP,angle)
-	camera.position=player.position+offset
-	camera.look_at(player.position)
+func random_clear(center: Vector3, radius: float) -> Vector3:
+	for i in range(45):
+		var p = center+Vector3(rng.randf_range(-radius,radius),0,rng.randf_range(-radius,radius))
+		if clear_at(p): return p
+	return center
+
+func make_guard(p: Vector3, elite: bool=false) -> void:
+	var n = actor(p,Color("#943e37") if not elite else Color("#c2a458"),"guard")
+	guards.append({"node":n,"home":p,"goal":random_clear(p,7),"path":[],"replan":0.0,"face":Vector3.FORWARD,"hp":80 if elite else 55,"elite":elite,"stun":0.0,"state":"patrol","suspicion":0.0})
+
+func spawn_npcs() -> void:
+	for p in [Vector2(-18,-14),Vector2(24,-17),Vector2(-25,23),Vector2(23,19),Vector2(0,-29),Vector2(0,8),Vector2(-27,-6),Vector2(27,7)]:
+		for i in range(2):
+			var pos = random_clear(Vector3(p.x,0,p.y),5)
+			make_guard(pos,p.y < -25)
+		for i in range(4):
+			var pos = random_clear(Vector3(p.x,0,p.y),6)
+			var n = actor(pos,[Color("#b4a17b"),Color("#81927d"),Color("#82728d"),Color("#a07860")][i])
+			citizens.append({"node":n,"home":pos,"goal":random_clear(pos,6),"path":[],"replan":0.0,"panic":0.0})
+
+func navigate(a: Dictionary, destination: Vector3, speed: float, dt: float) -> void:
+	var n: Node3D = a.node
+	a.replan -= dt
+	if a.replan<=0:
+		a.replan = rng.randf_range(0.45,0.85)
+		if line_clear(n.position,destination):
+			a.path=[]
+		else:
+			var route = nav.get_id_path(closest_cell(n.position),closest_cell(destination))
+			a.path=[]
+			for i in range(1,route.size()):
+				a.path.append(Vector3(route[i].x,0,route[i].y))
+	var next = destination
+	if not a.path.is_empty():
+		if n.position.distance_to(a.path[0])<0.65: a.path.pop_front()
+		if not a.path.is_empty(): next=a.path[0]
+	var v = next-n.position
+	if v.length()>0.18:
+		var d = v.normalized()
+		a["face"]=d
+		move_actor(n,d*minf(speed*dt,v.length()))
+
+func load_progress() -> void:
+	var cfg = ConfigFile.new()
+	if cfg.load(SAVE)!=OK: return
+	gold = int(cfg.get_value("progress","gold",0))
+	infamy = int(cfg.get_value("progress","infamy",0))
+	completed = clampi(int(cfg.get_value("progress","completed",0)),0,CONTRACTS.size())
+	upgrades = cfg.get_value("progress","upgrades",[0,0,0])
+	unlocked = cfg.get_value("progress","unlocked",[true,false,false,false,false])
+
+func save_progress() -> void:
+	var cfg = ConfigFile.new()
+	cfg.set_value("progress","gold",gold)
+	cfg.set_value("progress","infamy",infamy)
+	cfg.set_value("progress","completed",completed)
+	cfg.set_value("progress","upgrades",upgrades)
+	cfg.set_value("progress","unlocked",unlocked)
+	cfg.save(SAVE)
+
+func _ready() -> void:
+	rng.randomize()
+	load_progress()
+	sun = DirectionalLight3D.new()
+	add_child(sun)
+	sun.rotation_degrees=Vector3(-55,-35,0)
+	sun.shadow_enabled=true
+	sun.light_energy=1.15
+	ambient=Environment.new()
+	ambient.background_mode=Environment.BG_COLOR
+	ambient.background_color=Color("#26322f")
+	ambient.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
+	ambient.ambient_light_color=Color("#e0d7be")
+	ambient.ambient_light_energy=0.72
+	var world = WorldEnvironment.new()
+	world.environment=ambient
+	add_child(world)
+	build_city()
+	build_nav()
+	player=actor(Vector3(0,0,28),CLOTHES[0],"player")
+	spawn_npcs()
+	camera=Camera3D.new()
+	add_child(camera)
+	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
+	camera.size=21
+	camera.current=true
+	build_hud()
+	update_camera()
+	say("Welcome to Old Town. Visit the contract board in the Market, or explore freely.",12)
+
+func make_label(parent: Control, size: int, color: Color=Color("#f0e5ce")) -> Label:
+	var l=Label.new()
+	l.add_theme_font_size_override("font_size",size)
+	l.add_theme_color_override("font_color",color)
+	parent.add_child(l)
+	return l
+
+func build_hud() -> void:
+	var layer=CanvasLayer.new()
+	add_child(layer)
+	var root=Control.new()
+	layer.add_child(root)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	var panel=PanelContainer.new()
+	root.add_child(panel)
+	panel.position=Vector2(14,14)
+	panel.custom_minimum_size=Vector2(540,0)
+	var stack=VBoxContainer.new()
+	panel.add_child(stack)
+	hud=make_label(stack,19)
+	health_bar=ProgressBar.new()
+	health_bar.custom_minimum_size=Vector2(0,11)
+	health_bar.show_percentage=false
+	stack.add_child(health_bar)
+	heat_bar=ProgressBar.new()
+	heat_bar.custom_minimum_size=Vector2(0,10)
+	heat_bar.show_percentage=false
+	stack.add_child(heat_bar)
+	objective_label=make_label(stack,16,Color("#f1d291"))
+	objective_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	objective_label.custom_minimum_size=Vector2(520,0)
+	toast=make_label(root,18)
+	toast.position=Vector2(18,162)
+	toast.add_theme_color_override("font_shadow_color",Color.BLACK)
+	toast.add_theme_constant_override("shadow_offset_x",2)
+	toast.add_theme_constant_override("shadow_offset_y",2)
+	action_label=make_label(root,20,Color("#fff1b0"))
+	action_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	action_label.position=Vector2(15,570)
+	var help=make_label(root,14)
+	help.text="WASD Move  •  Shift Sprint  •  E Interact  •  Space Attack  •  F Parry  •  Ctrl Dodge  •  Q/Tab Rotate  •  M Map  •  Esc Menu"
+	help.position=Vector2(15,616)
+	map_label=make_label(root,16)
+	map_label.position=Vector2(850,15)
+	map_label.add_theme_color_override("font_shadow_color",Color.BLACK)
+	menu=PanelContainer.new()
+	root.add_child(menu)
+	menu.position=Vector2(285,130)
+	menu.custom_minimum_size=Vector2(580,360)
+	var v=VBoxContainer.new()
+	menu.add_child(v)
+	menu_text=make_label(v,20)
+	menu_text.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	menu_text.custom_minimum_size=Vector2(550,320)
+	menu.hide()
+
+func say(msg: String, seconds: float=5.0) -> void:
+	notice=msg
+	message_timer=seconds
+
+func zone(p: Vector3) -> String:
+	if p.z < -25: return "Palace"
+	if p.x < -12 and p.z < -5: return "Market"
+	if p.x > 12 and p.z < -5: return "Barracks"
+	if p.x < -15 and p.z > 12: return "Abbey"
+	if p.x > 12 and p.z > 10: return "Docks"
+	return "Old Town"
+
+func required_outfit(p: Vector3) -> int:
+	if p.z < -28: return 4
+	if p.x>18 and p.z < -14: return 2
+	if p.x < -21 and p.z>20: return 3
+	return 0
+
+func permitted(p: Vector3) -> bool:
+	var role=required_outfit(p)
+	return role==0 or outfit==role or (outfit==2 and role!=4)
+
+func near(n: Node3D, r: float=2.3) -> bool:
+	return is_instance_valid(n) and not n.is_queued_for_deletion() and player.position.distance_to(n.position)<r
+
+func nearest_object() -> Dictionary:
+	var best={}
+	var distance=2.5
+	for o in objects:
+		if o.used or not is_instance_valid(o.node): continue
+		var d=player.position.distance_to(o.node.position)
+		if d<distance:
+			distance=d
+			best=o
+	return best
+
+func equip(i: int) -> void:
+	outfit=i
+	unlocked[i]=true
+	var body=player.get_child(0) as MeshInstance3D
+	body.material_override.albedo_color=CLOTHES[i]
+	save_progress()
+	say("Disguise: "+ROLES[i])
+
+func crime(amount: float, text: String) -> void:
+	heat=minf(100,heat+amount)
+	incident_time=2.0
+	last_seen=player.position
+	search_time=7.0
+	say(text)
+
+func start_contract() -> void:
+	if contract_active:
+		say("You already have a contract.")
+		return
+	free_job=completed>=CONTRACTS.size()
+	var data=CONTRACTS[rng.randi_range(0,6)] if free_job else CONTRACTS[completed]
+	var p: Vector2=data[2]
+	target=actor(Vector3(p.x,0,p.y),Color("#c5a14e"),"target")
+	target_marker=sign3(target,data[0],Vector3(0,2.6,0),Color("#ffdc85"))
+	reward=data[3]+(150 if free_job else 0)
+	contract_active=true
+	target_down=false
+	say("Contract accepted: "+str(data[0])+" • "+str(data[1]),8)
+
+func cash_out() -> void:
+	gold+=run_loot
+	run_loot=0
+	if contract_active and target_down:
+		gold+=reward
+		infamy+=1
+		if not free_job: completed+=1
+		contract_active=false
+		target_down=false
+		say("Contract complete! +%d gold. Campaign %d/8." % [reward,completed],8)
+		if completed==CONTRACTS.size() and not free_job:
+			say("THE CROWN HAS FALLEN. The city is yours. New contracts remain available.",12)
+	else:
+		say("Safehouse: loot banked and health restored.")
+	health=100
+	save_progress()
+	for o in objects:
+		if o.type=="loot" and o.used:
+			o.used=false
+			o.node.show()
+
+func interact() -> void:
+	var o=nearest_object()
+	if o.is_empty():
+		say("Nothing nearby to interact with.",2)
+		return
+	match o.type:
+		"home":
+			if heat>12:
+				say("Lose the pursuit before entering your safehouse.")
+			else:
+				cash_out()
+		"board": start_contract()
+		"outfit":
+			if heat>30:
+				say("Cannot change clothes during active pursuit.")
+			else:
+				equip(o.val)
+		"loot":
+			o.used=true
+			o.node.hide()
+			run_loot+=o.val
+			crime(30,"Stole %d gold. Bank it at your safehouse." % o.val)
+		"shop":
+			paused_menu=true
+			menu.show()
+			menu_text.text="THE FENCE\n\n1  Sharpen blade — %d gold (level %d)\n2  Reinforced coat — %d gold (level %d)\n3  Better boots — %d gold (level %d)\n\nPress 1–3 to buy. Esc to leave." % [100*(upgrades[0]+1),upgrades[0],100*(upgrades[1]+1),upgrades[1],100*(upgrades[2]+1),upgrades[2]]
+		"heal":
+			if gold>=20:
+				gold-=20
+				health=100
+				save_progress()
+				say("Healed for 20 gold.")
+			else: say("Healing costs 20 gold.")
+
+func buy(i: int) -> void:
+	var cost=100*(upgrades[i]+1)
+	if upgrades[i]>=5:
+		say("Already at maximum level.")
+	elif gold>=cost:
+		gold-=cost
+		upgrades[i]+=1
+		save_progress()
+		say("Upgrade purchased.")
+	else: say("Not enough banked gold.")
+	paused_menu=false
+	menu.hide()
+
+func attack() -> void:
+	if attack_cd>0 or stamina<12: return
+	attack_cd=0.52
+	stamina-=12
+	if contract_active and not target_down and near(target,2.25):
+		target.queue_free()
+		target_down=true
+		crime(75,"Target defeated. Escape and bank your reward.")
+		return
+	var nearest={}
+	var dist=2.0
+	for g in guards:
+		var d=player.position.distance_to(g.node.position)
+		if d<dist:
+			dist=d
+			nearest=g
+	if not nearest.is_empty():
+		nearest.hp-=35+upgrades[0]*12
+		nearest.stun=0.65
+		crime(28,"Guard hit.")
+		if nearest.hp<=0:
+			nearest.node.queue_free()
+			guards.erase(nearest)
+			run_loot+=10
+			crime(18,"Guard defeated. +10 unbanked gold.")
+		return
+	for c in citizens:
+		if near(c.node,1.7):
+			c.panic=8.0
+			crime(20,"Citizen alarmed the guards.")
+			return
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo: return
+	if event.keycode==KEY_ESCAPE:
+		paused_menu=not paused_menu
+		menu.visible=paused_menu
+		if paused_menu:
+			menu_text.text="MEDIEVAL EVIL\n\nCampaign: %d / 8\nBanked gold: %d | Infamy: %d\n\nEsc Resume   R Return to safehouse\nProgress saves when you bank loot or buy upgrades." % [completed,gold,infamy]
+		return
 	if event.keycode==KEY_R:
 		get_tree().reload_current_scene()
-	if event.keycode==KEY_Q: angle-=PI/2
-	if event.keycode==KEY_TAB: angle+=PI/2
-	if event.keycode==KEY_E and not finished:
-		if near(disguise):
-			dressed=true
-			disguise.queue_free()
-			notice="Merchant disguise equipped. Restricted courtyard is safer."
-			var body := player.get_child(0) as MeshInstance3D
-			body.material_override.albedo_color=Color("#50958a")
-		elif near(loot):
-			gold+=30
-			heat=minf(100,heat+35)
-			loot.queue_free()
-			notice="Stolen goods! Escape the patrols."
-		elif near(hideout) and heat<15:
-			if contract_done:
-				gold+=150
-				finished=true
-				notice="Contract completed. R to replay."
-			else:
-				notice="Safehouse: return after defeating the Baron."
-		elif near(hideout):
-			notice="Lose the guards before returning."
-	if event.keycode==KEY_SPACE and not finished and cooldown<=0:
-		cooldown=0.55
-		if near(target,2.1):
-			target.queue_free()
-			contract_done=true
-			heat=100
-			notice="Baron defeated. Lose pursuit and return to the green safehouse."
+		return
+	if paused_menu:
+		if menu_text.text.begins_with("THE FENCE") and event.keycode in [KEY_1,KEY_2,KEY_3]: buy(event.keycode-KEY_1)
+		return
+	if caught: return
+	match event.keycode:
+		KEY_Q: angle-=PI/2
+		KEY_TAB: angle+=PI/2
+		KEY_E: interact()
+		KEY_SPACE: attack()
+		KEY_F:
+			if stamina>=10:
+				block_time=0.38
+				stamina-=10
+		KEY_M: map_open=not map_open
+		KEY_1:
+			if unlocked[0] and heat<15: equip(0)
+		KEY_2,KEY_3,KEY_4,KEY_5:
+			var i=event.keycode-KEY_1
+			if unlocked[i] and heat<15 and player.position.z>26: equip(i)
+
+func update_camera() -> void:
+	var offset=Vector3(14,22,14).rotated(Vector3.UP,angle)
+	camera.position=player.position+offset
+	camera.look_at(player.position)
+	camera.size=36 if map_open else 21
+	# Fade obstructing buildings without disabling their collision.
+	for h in houses:
+		var n: Node3D=h.node
+		var delta=n.position-player.position
+		var toward=Vector3(offset.x,0,offset.z).normalized()
+		var forward=delta.dot(toward)
+		var side=(delta-toward*forward).length()
+		var obstruct=forward>0 and forward<8 and side<4
+		for m in n.get_children():
+			if m is MeshInstance3D: m.transparency=0.72 if obstruct else 0.0
+
+func update_guard(g: Dictionary, dt: float, sprint: bool) -> bool:
+	var n: Node3D=g.node
+	g.stun=maxf(0,g.stun-dt)
+	var diff=player.position-n.position
+	var distance=diff.length()
+	var range_limit=9.0 if heat>20 else 5.5
+	if clock_time>20 or clock_time<6: range_limit*=0.74
+	var suspicious=not permitted(player.position) or (sprint and distance<3 and not permitted(n.position)) or incident_time>0
+	var sees=distance<range_limit and line_clear(n.position,player.position) and (heat>20 or distance<2 or diff.normalized().dot(g.face)>0.2)
+	if sees and (suspicious or heat>15):
+		g.suspicion=minf(100,g.suspicion+dt*(80 if heat>20 else 35))
+	else: g.suspicion=maxf(0,g.suspicion-dt*24)
+	var detected=sees and (g.suspicion>35 or heat>20)
+	if detected:
+		g.state="pursuit"
+		last_seen=player.position
+		search_time=7
+		heat=minf(100,heat+dt*11)
+	elif heat>15 and search_time>0 and (g.state=="pursuit" or n.position.distance_to(last_seen)<13):
+		g.state="search"
+	else:
+		g.state="patrol"
+	var goal: Vector3=g.goal
+	var speed=1.8
+	if g.state=="pursuit":
+		goal=player.position
+		speed=5.2 if g.elite else 4.6
+	elif g.state=="search":
+		goal=last_seen
+		speed=3.5
+	elif n.position.distance_to(goal)<0.7:
+		g.goal=random_clear(g.home,7)
+		goal=g.goal
+	if g.stun<=0: navigate(g,goal,speed,dt)
+	if detected and distance<1.35 and g.stun<=0:
+		if block_time>0:
+			g.stun=1.15
+			block_time=0
+			say("Parry! Guard staggered.",1.5)
 		else:
-			for g in guards:
-				if near(g.node,2.0):
-					var away: Vector3 = (g.node.position-player.position).normalized()
-					move_actor(g.node,away*2.5)
-					heat=minf(100,heat+25)
-					notice="Guard staggered."
-					break
+			health=maxf(0,health-dt*maxf(4,18-upgrades[1]*2.5))
+	return detected
 
 func _physics_process(dt: float) -> void:
-	if not is_instance_valid(player): return
-	cooldown=maxf(0,cooldown-dt)
-	if not finished:
-		var dir := Vector3(float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),0,float(Input.is_physical_key_pressed(KEY_S))-float(Input.is_physical_key_pressed(KEY_W)))
-		var forward := -camera.global_transform.basis.z
-		forward.y=0
-		forward=forward.normalized()
-		var right := camera.global_transform.basis.x
-		right.y=0
-		right=right.normalized()
-		var motion := (right*dir.x-forward*dir.z).normalized()
-		var sprint := Input.is_physical_key_pressed(KEY_SHIFT)
-		move_actor(player,motion*(7.0 if sprint else 4.2)*dt)
-		if player.position.z < -16 and not dressed and not contract_done:
-			heat=minf(100,heat+dt*12)
-		var seen := false
-		for g in guards:
-			var n: Node3D=g.node
-			var diff := player.position-n.position
-			var range_limit := 8.0 if heat>15 else (3.0 if dressed else 5.0)
-			var detects := diff.length()<range_limit and visible_between(n.position,player.position) and (heat>15 or diff.normalized().dot(g.face)>0.35)
-			if detects and (heat>0 or not dressed or sprint or player.position.z < -16):
-				seen=true
-				heat=minf(100,heat+dt*18)
-			var goal: Vector3=g.goal
-			if detects and heat>15: goal=player.position
-			elif n.position.distance_to(goal)<0.6:
-				g.goal=g.b if g.goal==g.a else g.a
-				goal=g.goal
-			var v := (goal-n.position).normalized()
-			if v.length()>0.01: g.face=v
-			move_actor(n,v*(5.1 if detects and heat>15 else 1.7)*dt)
-			if heat>15 and diff.length()<1.15:
-				health=maxf(0,health-dt*22)
-		for c in civilians:
-			var n: Node3D=c.node
-			if n.position.distance_to(c.goal)<0.4: c.goal=c.b if c.goal==c.a else c.a
-			var v: Vector3=(c.goal-n.position).normalized()
-			move_actor(n,v*1.0*dt)
-		if not seen: heat=maxf(0,heat-dt*9)
-		if health<=0:
-			finished=true
-			notice="Captured. Press R to restart."
+	if not is_instance_valid(player) or paused_menu: return
+	if caught: return
+	attack_cd=maxf(0,attack_cd-dt)
+	dodge_cd=maxf(0,dodge_cd-dt)
+	block_time=maxf(0,block_time-dt)
+	incident_time=maxf(0,incident_time-dt)
+	message_timer=maxf(0,message_timer-dt)
+	search_time=maxf(0,search_time-dt)
+	clock_time=fmod(clock_time+dt*0.08,24.0)
+	if clock_time>=event_hour:
+		event_hour=clock_time+4
+		if event_hour>=24: event_hour=2
+		event_name=["Market festival","Royal procession","Evening watch","Quiet streets"][rng.randi_range(0,3)]
+		say("City event: "+event_name,4)
+	var night=clock_time>20 or clock_time<6
+	sun.light_energy=0.36 if night else 1.15
+	ambient.ambient_light_energy=0.45 if night else 0.72
+	var x=float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A))
+	var y=float(Input.is_physical_key_pressed(KEY_S))-float(Input.is_physical_key_pressed(KEY_W))
+	var f=-camera.global_transform.basis.z
+	f.y=0
+	f=f.normalized()
+	var right=camera.global_transform.basis.x
+	right.y=0
+	var motion=(right.normalized()*x-f*y).normalized()
+	var sprint=Input.is_physical_key_pressed(KEY_SHIFT) and stamina>3 and motion.length()>0
+	var speed=4.3+upgrades[2]*0.22
+	if sprint:
+		speed+=2.7
+		stamina=maxf(0,stamina-dt*16)
+	else: stamina=minf(100,stamina+dt*23)
+	if Input.is_physical_key_pressed(KEY_CTRL) and dodge_cd<=0 and stamina>=22 and motion.length()>0:
+		stamina-=22
+		dodge_cd=0.7
+		for i in range(7): move_actor(player,motion*0.26)
+	move_actor(player,motion*speed*dt)
+	var seen=false
+	for g in guards:
+		if update_guard(g,dt,sprint): seen=true
+	for c in citizens:
+		var n: Node3D=c.node
+		if heat>30 and n.position.distance_to(player.position)<5 and line_clear(n.position,player.position):
+			c.panic=5
+			var away=(n.position-player.position).normalized()
+			c.goal=random_clear(n.position+away*4,3)
+		c.panic=maxf(0,c.panic-dt)
+		if n.position.distance_to(c.goal)<0.8: c.goal=random_clear(c.home,7)
+		navigate(c,c.goal,3.5 if c.panic>0 else 1.25,dt)
+	if not seen and incident_time<=0:
+		heat=maxf(0,heat-dt*(5.5 if search_time>0 else 10))
+	backup_timer=maxf(0,backup_timer-dt)
+	if heat>75 and backup_timer<=0 and guards.size()<20:
+		var p=random_clear(player.position,13)
+		if p.distance_to(player.position)>7: make_guard(p,true)
+		backup_timer=9
+	if health<=0:
+		caught=true
+		run_loot=0
+		gold=maxi(0,gold-25)
+		save_progress()
+		menu.show()
+		menu_text.text="CAPTURED\n\nUnbanked loot lost. 25 gold confiscated.\nYour campaign and upgrades are saved.\n\nPress R to return to your safehouse."
 	update_camera()
-	var objective := "Defeat the Baron (gold clothing, north courtyard)" if not contract_done else "Lose heat and return to green safehouse (south)"
-	hud.text="MEDIEVAL EVIL   |   Health %d   Heat %d   Gold %d   Disguise: %s\n%s\n%s\nWASD move | Shift sprint | E interact | Space attack | Q / Tab rotate | R restart" % [health,heat,gold,"Merchant" if dressed else "None",objective,notice]
+	active_zone=zone(player.position)
+	var level=clampi(ceili(heat/20.0),0,5)
+	hud.text="MEDIEVAL EVIL  |  %d gold (+%d)  |  Infamy %d\n%s  •  %s  •  Wanted %d/5  •  Stamina %d" % [gold,run_loot,infamy,active_zone,ROLES[outfit],level,stamina]
+	health_bar.value=health
+	heat_bar.value=heat
+	var task="Explore or visit the Market contract board."
+	if contract_active:
+		task="Lose pursuit and return to the Old Town safehouse." if target_down else "Contract: "+str(CONTRACTS[mini(completed,7)][0]) if not free_job else "Contract: "+target_marker.text
+		if not target_down and is_instance_valid(target):
+			task+="  |  %d m" % player.position.distance_to(target.position)
+	objective_label.text="Campaign %d/8  •  %s" % [completed,task]
+	toast.text=notice if message_timer>0 else ""
+	var o=nearest_object()
+	action_label.text="[E] "+str(o.name) if not o.is_empty() else ""
+	if contract_active and not target_down and near(target,2.25): action_label.text="[SPACE] Engage target"
+	map_label.text="%02d:%02d\n%s\n%s\nN: Palace\nW: Market / Abbey\nE: Barracks / Docks\nS: Old Town" % [int(clock_time),int(fmod(clock_time,1.0)*60),event_name,"MAP VIEW" if map_open else "M: Overview"]
