@@ -1,6 +1,6 @@
 extends Control
 
-var town: Node3D
+var town
 var expanded = false
 const AREAS = [
 	["PALACE",Vector2(0,-32),Color("#b0a284")],
