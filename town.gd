@@ -63,6 +63,14 @@ var active_zone = ""
 var rng = RandomNumberGenerator.new()
 var event_name = "Market day"
 var event_hour = 10.0
+var event_timer = 25.0
+var target_hp = 100.0
+var target_name = ""
+var attack_flash = 0.0
+var attack_ring: MeshInstance3D
+var stamina_bar: ProgressBar
+var compass: Label
+var guard_alerts: Array = []
 var backup_timer = 0.0
 var last_seen = Vector3.ZERO
 var search_time = 0.0
@@ -240,7 +248,8 @@ func random_clear(center: Vector3, radius: float) -> Vector3:
 
 func make_guard(p: Vector3, elite: bool=false) -> void:
 	var n = actor(p,Color("#943e37") if not elite else Color("#c2a458"),"guard")
-	guards.append({"node":n,"home":p,"goal":random_clear(p,7),"path":[],"replan":0.0,"face":Vector3.FORWARD,"hp":80 if elite else 55,"elite":elite,"stun":0.0,"state":"patrol","suspicion":0.0})
+	var alert = sign3(n,"",Vector3(0,2.1,0),Color("#f6c66a"))
+	guards.append({"node":n,"home":p,"goal":random_clear(p,7),"path":[],"replan":0.0,"face":Vector3.FORWARD,"hp":80 if elite else 55,"elite":elite,"stun":0.0,"state":"patrol","suspicion":0.0,"alert":alert})
 
 func spawn_npcs() -> void:
 	for p in [Vector2(-18,-14),Vector2(24,-17),Vector2(-25,23),Vector2(23,19),Vector2(0,-29),Vector2(0,8),Vector2(-27,-6),Vector2(27,7)]:
@@ -312,6 +321,17 @@ func _ready() -> void:
 	build_city()
 	build_nav()
 	player=actor(Vector3(0,0,28),CLOTHES[0],"player")
+	attack_ring = MeshInstance3D.new()
+	var ring = TorusMesh.new()
+	ring.inner_radius=1.35
+	ring.outer_radius=1.8
+	attack_ring.mesh=ring
+	var ring_mat=StandardMaterial3D.new()
+	ring_mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring_mat.albedo_color=Color("#e6c16d")
+	attack_ring.material_override=ring_mat
+	add_child(attack_ring)
+	attack_ring.hide()
 	spawn_npcs()
 	camera=Camera3D.new()
 	add_child(camera)
@@ -351,11 +371,19 @@ func build_hud() -> void:
 	heat_bar.custom_minimum_size=Vector2(0,10)
 	heat_bar.show_percentage=false
 	stack.add_child(heat_bar)
+	stamina_bar=ProgressBar.new()
+	stamina_bar.custom_minimum_size=Vector2(0,8)
+	stamina_bar.show_percentage=false
+	stack.add_child(stamina_bar)
+	for pair in [[health_bar,Color("#9d514a")],[heat_bar,Color("#d6a451")],[stamina_bar,Color("#69a7ac")]]:
+		var style=StyleBoxFlat.new()
+		style.bg_color=pair[1]
+		pair[0].add_theme_stylebox_override("fill",style)
 	objective_label=make_label(stack,16,Color("#f1d291"))
 	objective_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	objective_label.custom_minimum_size=Vector2(520,0)
 	toast=make_label(root,18)
-	toast.position=Vector2(18,162)
+	toast.position=Vector2(18,190)
 	toast.add_theme_color_override("font_shadow_color",Color.BLACK)
 	toast.add_theme_constant_override("shadow_offset_x",2)
 	toast.add_theme_constant_override("shadow_offset_y",2)
@@ -367,6 +395,8 @@ func build_hud() -> void:
 	help.position=Vector2(15,616)
 	map_label=make_label(root,16)
 	map_label.position=Vector2(850,15)
+	compass=make_label(root,18,Color("#e9d5a1"))
+	compass.position=Vector2(850,170)
 	map_label.add_theme_color_override("font_shadow_color",Color.BLACK)
 	menu=PanelContainer.new()
 	root.add_child(menu)
@@ -438,7 +468,9 @@ func start_contract() -> void:
 	var data=CONTRACTS[rng.randi_range(0,6)] if free_job else CONTRACTS[completed]
 	var p: Vector2=data[2]
 	target=actor(Vector3(p.x,0,p.y),Color("#c5a14e"),"target")
-	target_marker=sign3(target,data[0],Vector3(0,2.6,0),Color("#ffdc85"))
+	target_name=str(data[0])
+	target_hp=60.0+float(mini(completed,7))*15.0
+	target_marker=sign3(target,target_name,Vector3(0,2.6,0),Color("#ffdc85"))
 	reward=data[3]+(150 if free_job else 0)
 	contract_active=true
 	target_down=false
@@ -516,10 +548,16 @@ func attack() -> void:
 	if attack_cd>0 or stamina<12: return
 	attack_cd=0.52
 	stamina-=12
+	attack_flash=0.13
 	if contract_active and not target_down and near(target,2.25):
-		target.queue_free()
-		target_down=true
-		crime(75,"Target defeated. Escape and bank your reward.")
+		target_hp-=35+upgrades[0]*12
+		if target_hp<=0:
+			target.queue_free()
+			target_down=true
+			crime(75,"Target defeated. Escape and bank your reward.")
+		else:
+			target_marker.text=target_name+"  •  "+str(ceili(target_hp))+" HP"
+			crime(35,"Target hit! Keep fighting or retreat.")
 		return
 	var nearest={}
 	var dist=2.0
@@ -597,6 +635,8 @@ func update_guard(g: Dictionary, dt: float, sprint: bool) -> bool:
 	var diff=player.position-n.position
 	var distance=diff.length()
 	var range_limit=9.0 if heat>20 else 5.5
+	if event_name=="Royal procession" and zone(n.position)=="Palace": range_limit+=2.0
+	if event_name=="Market festival" and zone(n.position)=="Market": range_limit*=0.75
 	if clock_time>20 or clock_time<6: range_limit*=0.74
 	var suspicious=not permitted(player.position) or (sprint and distance<3 and not permitted(n.position)) or incident_time>0
 	var sees=distance<range_limit and line_clear(n.position,player.position) and (heat>20 or distance<2 or diff.normalized().dot(g.face)>0.2)
@@ -624,6 +664,7 @@ func update_guard(g: Dictionary, dt: float, sprint: bool) -> bool:
 	elif n.position.distance_to(goal)<0.7:
 		g.goal=random_clear(g.home,7)
 		goal=g.goal
+	g.alert.text="!" if g.state=="pursuit" else "?" if g.state=="search" or g.suspicion>12 else ""
 	if g.stun<=0: navigate(g,goal,speed,dt)
 	if detected and distance<1.35 and g.stun<=0:
 		if block_time>0:
@@ -638,15 +679,18 @@ func _physics_process(dt: float) -> void:
 	if not is_instance_valid(player) or paused_menu: return
 	if caught: return
 	attack_cd=maxf(0,attack_cd-dt)
+	attack_flash=maxf(0,attack_flash-dt)
+	attack_ring.visible=attack_flash>0
+	attack_ring.position=player.position+Vector3(0,0.09,0)
 	dodge_cd=maxf(0,dodge_cd-dt)
 	block_time=maxf(0,block_time-dt)
 	incident_time=maxf(0,incident_time-dt)
 	message_timer=maxf(0,message_timer-dt)
 	search_time=maxf(0,search_time-dt)
 	clock_time=fmod(clock_time+dt*0.08,24.0)
-	if clock_time>=event_hour:
-		event_hour=clock_time+4
-		if event_hour>=24: event_hour=2
+	event_timer-=dt
+	if event_timer<=0:
+		event_timer=50.0
 		event_name=["Market festival","Royal procession","Evening watch","Quiet streets"][rng.randi_range(0,3)]
 		say("City event: "+event_name,4)
 	var night=clock_time>20 or clock_time<6
@@ -703,11 +747,21 @@ func _physics_process(dt: float) -> void:
 	hud.text="MEDIEVAL EVIL  |  %d gold (+%d)  |  Infamy %d\n%s  •  %s  •  Wanted %d/5  •  Stamina %d" % [gold,run_loot,infamy,active_zone,ROLES[outfit],level,stamina]
 	health_bar.value=health
 	heat_bar.value=heat
+	stamina_bar.value=stamina
 	var task="Explore or visit the Market contract board."
+	var destination=Vector3(-18,0,-8)
 	if contract_active:
-		task="Lose pursuit and return to the Old Town safehouse." if target_down else "Contract: "+str(CONTRACTS[mini(completed,7)][0]) if not free_job else "Contract: "+target_marker.text
+		task="Lose pursuit and return to the Old Town safehouse." if target_down else "Contract: "+target_name
+		destination=Vector3(0,0,31) if target_down or not is_instance_valid(target) else target.position
 		if not target_down and is_instance_valid(target):
 			task+="  |  %d m" % player.position.distance_to(target.position)
+	var direction=destination-player.position
+	var screen_x=direction.dot(camera.global_transform.basis.x)
+	var camera_forward=-camera.global_transform.basis.z
+	camera_forward.y=0
+	var screen_y=direction.dot(camera_forward.normalized())
+	var arrow="↑" if abs(screen_y)>abs(screen_x) and screen_y>0 else "↓" if abs(screen_y)>abs(screen_x) else "→" if screen_x>0 else "←"
+	compass.text="%s  Objective  %dm" % [arrow,direction.length()]
 	objective_label.text="Campaign %d/8  •  %s" % [completed,task]
 	toast.text=notice if message_timer>0 else ""
 	var o=nearest_object()
