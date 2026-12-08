@@ -1,11 +1,32 @@
 # Medieval Evil
+An original isometric medieval crime sandbox built in Godot 4.3.
 
-Godot 4.3+ isometric medieval crime sandbox prototype.
+**Play:** https://sugnauk.github.io/MedievalEvil/  
+**Build status:** https://github.com/sugnauk/MedievalEvil/actions
 
-Open project.godot in Godot and press F6 from main.tscn or F5 to run. No external assets or dependencies.
+## Campaign
+Start in Old Town. Visit the Market contract board, or explore and steal valuables. Eight progressively harder contracts culminate in the King. Completing the campaign unlocks repeatable contracts. Return to the safehouse with low heat to bank rewards and restore health. Capture loses unbanked loot and up to 25 banked gold; campaign progress and purchases persist.
 
-## Play
-WASD moves relative to the camera; Shift sprints; E interacts; Space attacks; Q/Tab rotates the camera; R restarts. Find the teal merchant outfit, optional gold loot, and the gold-clad Baron in the north courtyard. Return to the green safehouse in the south after losing heat. Guard patrols, line-of-sight, disguise and pursuit are implemented as simple prototype systems.
+## Controls
+- WASD: camera-relative movement
+- Shift: sprint (uses stamina)
+- Ctrl: dodge
+- Space: melee attack
+- F: timed parry
+- E: interact with nearby locations, stashes and disguises
+- Q / Tab: rotate camera
+- M: zoom out for city overview
+- Esc: menu
+- R: return to safehouse / restart current attempt
+- 1: original outfit; 2–5: change to unlocked outfits near the safehouse while safe
 
-## Scope
-Original procedural blockout graphics, one town, one contract, basic guard and civilian routines. No polished animation, pathfinding, save system, procedural contracts, or browser export yet. The objective is to test whether movement, stealth and escape are enjoyable before expanding.
+## World
+Six districts: Old Town, Market, Palace, Abbey, Barracks and Docks. Guards patrol, investigate and pursue using grid-based navigation. Disguises affect restricted-area access. Day/night changes guard visibility; city events alter local detection. Citizens flee nearby incidents. High heat attracts elite reinforcements.
+
+Spend banked gold at the fence on blade, armour and boot upgrades. The healer offers paid recovery. Saves use Godot's user:// storage (browser persistence depends on browser settings).
+
+## Development
+Open project.godot in Godot 4.3 and press F5. No external assets. GitHub Actions downloads the matching editor/templates, checks scripts, runs a startup smoke test and exports a single-threaded Web build for Pages.
+
+## Known limitations
+This is an expanded gameplay alpha, not a release-ready commercial game. Art is original procedural blockout geometry, not finished pixel-art models. NPC routines, combat, target behaviour, city events and disguise permissions are simplified. There are no enterable interiors, parkour, faction diplomacy, audio or mobile controls yet. Manual browser gameplay testing is still required.
