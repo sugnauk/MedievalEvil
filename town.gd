@@ -66,6 +66,8 @@ var event_hour = 10.0
 var event_timer = 25.0
 var target_hp = 100.0
 var target_name = ""
+var target_ai: Dictionary = {}
+var target_home = Vector3.ZERO
 var attack_flash = 0.0
 var attack_ring: MeshInstance3D
 var stamina_bar: ProgressBar
@@ -127,7 +129,10 @@ func house(x: float,z: float,w: float,d: float,style: int) -> void:
 	var h = 2.6+float(style%3)*0.6
 	var wall_col = [Color("#bda985"),Color("#a4a09a"),Color("#b59875"),Color("#9a9890")][style%4]
 	box(n,Vector3(0,h/2,0),Vector3(w,h,d),wall_col)
-	var roof = box(n,Vector3(0,h+0.36,0),Vector3(w+0.5,0.7,d+0.5),Color("#6e473d") if style%2==0 else Color("#48565c"))
+	var roof = box(n,Vector3(0,h+0.58,0),Vector3(w+0.5,1.2,d+0.5),Color("#6e473d") if style%2==0 else Color("#48565c"))
+	var pitched=PrismMesh.new()
+	pitched.size=Vector3(w+0.5,1.2,d+0.5)
+	roof.mesh=pitched
 	for side in [-1,1]:
 		for xx in [-1,0,1]:
 			box(n,Vector3(xx*w*0.42,h/2,side*(d/2+0.025)),Vector3(0.13,h,0.07),Color("#584637"))
@@ -408,6 +413,10 @@ func build_hud() -> void:
 	menu_text.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	menu_text.custom_minimum_size=Vector2(550,320)
 	menu.hide()
+	var city_map=preload("res://city_map.gd").new()
+	city_map.town=self
+	city_map.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	root.add_child(city_map)
 
 func say(msg: String, seconds: float=5.0) -> void:
 	notice=msg
@@ -471,6 +480,8 @@ func start_contract() -> void:
 	target_name=str(data[0])
 	target_hp=60.0+float(mini(completed,7))*15.0
 	target_marker=sign3(target,target_name,Vector3(0,2.6,0),Color("#ffdc85"))
+	target_home=target.position
+	target_ai={"node":target,"goal":random_clear(target_home,4),"path":[],"replan":0.0}
 	reward=data[3]+(150 if free_job else 0)
 	contract_active=true
 	target_down=false
@@ -715,6 +726,15 @@ func _physics_process(dt: float) -> void:
 		dodge_cd=0.7
 		for i in range(7): move_actor(player,motion*0.26)
 	move_actor(player,motion*speed*dt)
+	if contract_active and not target_down and is_instance_valid(target):
+		if target_hp < 60.0+float(mini(completed,7))*15.0:
+			if target.position.distance_to(target_ai.goal)<0.7 or target.position.distance_to(player.position)<3:
+				var away=(target.position-player.position).normalized()
+				target_ai.goal=random_clear(target.position+away*4,2)
+			navigate(target_ai,target_ai.goal,3.1,dt)
+		else:
+			if target.position.distance_to(target_ai.goal)<0.7: target_ai.goal=random_clear(target_home,4)
+			navigate(target_ai,target_ai.goal,0.85,dt)
 	var seen=false
 	for g in guards:
 		if update_guard(g,dt,sprint): seen=true
