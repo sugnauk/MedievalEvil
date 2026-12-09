@@ -16,7 +16,7 @@ func point(p: Vector2) -> Vector2:
 
 func _process(_dt: float) -> void:
 	if is_instance_valid(town):
-		visible=not town.jailed
+		visible=not town.jailed and not town.life.indoor
 		expanded=town.map_open
 		var side=420.0 if expanded else 172.0
 		size=Vector2(side,side)
@@ -24,7 +24,7 @@ func _process(_dt: float) -> void:
 		queue_redraw()
 
 func _draw() -> void:
-	if not is_instance_valid(town) or town.jailed: return
+	if not is_instance_valid(town) or town.jailed or town.life.indoor: return
 	draw_rect(Rect2(Vector2.ZERO,size),Color(0.06,0.09,0.10,0.91))
 	draw_rect(Rect2(Vector2.ZERO,size),Color("#927d57"),false,2)
 	for a in AREAS:
@@ -51,6 +51,9 @@ func _draw() -> void:
 	if town.contract_active and not town.target_down and is_instance_valid(town.target):
 		var p=town.target.position
 		draw_arc(point(Vector2(p.x,p.z)),6,0,TAU,20,Color("#ffdd88"),2)
+	if town.life.bounty_taken and is_instance_valid(town.life.bounty.get("node")):
+		var b=town.life.bounty.node.position
+		draw_circle(point(Vector2(b.x,b.z)),4,Color("#e2a575"))
 	var pos=town.player.position
 	draw_circle(point(Vector2(pos.x,pos.z)),4.5,Color("#b4ecff"))
 	draw_string(ThemeDB.fallback_font,Vector2(8,16),"N ↑",HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#e7d8b9"))
