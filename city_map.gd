@@ -16,6 +16,7 @@ func point(p: Vector2) -> Vector2:
 
 func _process(_dt: float) -> void:
 	if is_instance_valid(town):
+		visible=not town.jailed
 		expanded=town.map_open
 		var side=420.0 if expanded else 172.0
 		size=Vector2(side,side)
@@ -23,7 +24,7 @@ func _process(_dt: float) -> void:
 		queue_redraw()
 
 func _draw() -> void:
-	if not is_instance_valid(town): return
+	if not is_instance_valid(town) or town.jailed: return
 	draw_rect(Rect2(Vector2.ZERO,size),Color(0.06,0.09,0.10,0.91))
 	draw_rect(Rect2(Vector2.ZERO,size),Color("#927d57"),false,2)
 	for a in AREAS:
