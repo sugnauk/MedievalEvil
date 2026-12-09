@@ -69,6 +69,36 @@ func run() -> void:
 	if not check(not town.jailed and town.heat==30,"prison escape returns to city"): return
 	town.jobs_done=[0,3,6,1,4,7]
 	if not check(town.available_jobs().has(9),"two mastered branches unlock Crown job"): return
+	town.heat=0
+	var life=town.life
+	town.player.position=Vector3(-18,0,5)
+	life.enter_room("tavern",town.player.position,"The Crooked Crown")
+	if not check(life.indoor and town.player.position.x==110,"enterable tavern"): return
+	life.leave_room()
+	if not check(not life.indoor and town.player.position==Vector3(-18,0,5),"interior return"): return
+	var old_loot=town.run_loot
+	town.player.position=life.caravan.node.position
+	if not check(life.rob_caravan() and town.run_loot==old_loot+65,"moving caravan robbery"): return
+	town.heat=0
+	town.player.position=town.citizens[0].node.position
+	life.start_pick()
+	life.pick_time=0.33
+	life.finish_pick()
+	if not check(not life.picking and town.run_loot>old_loot+65,"timed pickpocket reward"): return
+	town.stamina=100
+	town.player.position=Vector3(-31,0,-24)
+	life.traverse()
+	if not check(life.leap_time>0,"roof climb begins"): return
+	life.move_override(Vector3.ZERO,1.0)
+	if not check(not life.roof.is_empty() and town.player.position.y>2,"roof elevation"): return
+	life.reset_attempt()
+	town.player.position=Vector3(0,0,31)
+	town.gold=1000
+	life.influence=20
+	life.buy_enterprise(0)
+	if not check(life.businesses.has(0) and town.gold==760,"rank gated criminal business"): return
+	town.load_progress()
+	if not check(life.businesses.has(0) and life.influence==20,"business and influence persist"): return
 	print("ALL CAMPAIGN TESTS PASSED")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(town.SAVE))
 	quit(0)
