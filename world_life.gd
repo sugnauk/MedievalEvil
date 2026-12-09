@@ -203,7 +203,7 @@ func start_bounty() -> void:
 		return
 	var n=town.actor(Vector3(-12,0,8),Color("#8f6853"),"target")
 	var marker=town.sign3(n,"?",Vector3(0,2,0),Color("#d6ad65"))
-	bounty={"node":n,"hp":100,"goal":Vector3(-12,0,-7),"path":[],"replan":0.0,"marker":marker}
+	bounty={"node":n,"hp":100,"goal":Vector3(-12,0,-7),"path":[],"replan":0.0,"marker":marker,"windup":0.0,"cooldown":0.0,"angry":false}
 	bounty_taken=true
 	town.say("Bounty: defeat the rogue in western Old Town.")
 
@@ -211,6 +211,9 @@ func hit_bounty(damage: float, reach: float) -> bool:
 	if not bounty_taken or not is_instance_valid(bounty.get("node")) or not town.near(bounty.node,reach): return false
 	if not town.in_attack_arc(bounty.node,reach): return false
 	bounty.hp-=damage
+	bounty.angry=true
+	bounty.windup=0.0
+	bounty.cooldown=0.5
 	if bounty.hp<=0:
 		bounty.node.queue_free()
 		bounty_taken=false
@@ -231,6 +234,8 @@ func rob_caravan() -> bool:
 
 func enter_room(kind: String,p: Vector3,title: String) -> void:
 	if indoor or not roof.is_empty(): return
+	if kind=="castle" and town.outfit!=4:
+		town.crime(25,"Trespassing in the royal hall.")
 	indoor=true
 	interior_kind=kind
 	entrance=p
@@ -358,7 +363,10 @@ func traverse() -> void:
 		if not destination.is_empty():
 			begin_leap(Vector3(destination.node.position.x,destination.roof_y,destination.node.position.z),destination,0.6)
 		else:
-			var p=town.random_clear(Vector3(pos.x,0,pos.z),6)
+			var base=Vector3(pos.x,0,pos.z)
+			var cell=town.closest_cell(base)
+			var p=Vector3(cell.x,0,cell.y)
+			if not town.clear_at(p): p=town.random_clear(base,9)
 			if town.clear_at(p): begin_leap(p,{},0.45)
 		return
 	var nearest={}
@@ -455,8 +463,31 @@ func tick(dt: float) -> void:
 	town.navigate(caravan,caravan.goal,1.15,dt)
 	if bounty_taken and is_instance_valid(bounty.node):
 		bounty.marker.visible=town.near(bounty.node,9)
-		if bounty.node.position.distance_to(bounty.goal)<1: bounty.goal=Vector3(-12,0,-7) if bounty.goal.z>0 else Vector3(-12,0,8)
-		town.navigate(bounty,bounty.goal,1.8,dt)
+		var dist=bounty.node.position.distance_to(town.player.position)
+		bounty.cooldown=maxf(0,bounty.cooldown-dt)
+		if bounty.angry and not concealment():
+			bounty.marker.text="!"
+			if bounty.windup>0:
+				bounty.windup=maxf(0,bounty.windup-dt)
+				bounty.marker.text="!!"
+				if bounty.windup<=0:
+					bounty.cooldown=1.0
+					if dist<2.0 and town.evade_time<=0:
+						if town.block_time>0:
+							town.block_time=0
+							bounty.cooldown=1.8
+							town.say("Rogue parried.",2)
+						else:
+							town.health=maxf(0,town.health-16)
+							town.guard_hit_flash=0.18
+			elif dist<1.6 and bounty.cooldown<=0:
+				bounty.windup=0.45
+			elif dist>1.6:
+				town.navigate(bounty,town.player.position,3.2,dt)
+		else:
+			bounty.marker.text="?"
+			if bounty.node.position.distance_to(bounty.goal)<1: bounty.goal=Vector3(-12,0,-7) if bounty.goal.z>0 else Vector3(-12,0,8)
+			town.navigate(bounty,bounty.goal,1.8,dt)
 	income_timer+=dt
 	if income_timer>=90:
 		income_timer=0
