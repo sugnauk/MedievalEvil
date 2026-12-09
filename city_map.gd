@@ -18,9 +18,12 @@ func _process(_dt: float) -> void:
 	if is_instance_valid(town):
 		visible=not town.jailed and not town.life.indoor
 		expanded=town.map_open
+		var mobile=is_instance_valid(town.mobile_controls) and town.mobile_controls.enabled
+		visible=visible and (not mobile or expanded)
 		var side=420.0 if expanded else 172.0
 		size=Vector2(side,side)
-		position=Vector2(1152-side-16,648-side-46)
+		var screen=get_viewport_rect().size
+		position=Vector2((screen.x-side)/2,(screen.y-side)/2) if mobile else Vector2(screen.x-side-16,screen.y-side-46)
 		queue_redraw()
 
 func _draw() -> void:
