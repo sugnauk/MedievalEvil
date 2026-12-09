@@ -170,8 +170,13 @@ func actor(pos: Vector3, col: Color, kind: String = "civilian") -> Node3D:
 		n.set_meta("cape",cape)
 		box(n,Vector3(0,1.44,-0.11),Vector3(0.55,0.36,0.30),col.darkened(0.25),"cloth")
 	if kind=="guard":
-		box(n,Vector3(0.52,0.8,0),Vector3(0.08,1.1,0.12),Color("#bbc1c2"))
+		var blade=box(n,Vector3(0.52,0.8,0),Vector3(0.08,1.1,0.12),Color("#bbc1c2"))
+		n.set_meta("guard_weapon",blade)
 		box(n,Vector3(-0.44,0.72,0.14),Vector3(0.12,0.64,0.54),Color("#854039"))
+	var animator=preload("res://art/character_motion.gd").new()
+	animator.name="Motion"
+	n.add_child(animator)
+	animator.setup(n)
 	return n
 
 func house(x: float,z: float,w: float,d: float,style: int) -> void:
@@ -333,15 +338,6 @@ func move_actor(n: Node3D, v: Vector3) -> void:
 	n.position=p
 	if v.length_squared()>0.0001:
 		n.rotation.y=atan2(v.x,v.z)
-		var stride = sin(Time.get_ticks_msec()*0.016)*0.27
-		if n.get_child_count()>4:
-			n.get_child(3).rotation.x=stride
-			n.get_child(5).rotation.x=-stride
-			if n.get_child_count()>6 and n.has_meta("person"):
-				n.get_child(4).rotation.x=-stride*0.65
-				n.get_child(6).rotation.x=stride*0.65
-			if n.has_meta("cape"):
-				n.get_meta("cape").rotation.x=-0.18-abs(stride)*0.7
 
 func line_clear(a: Vector3,b: Vector3) -> bool:
 	var steps = maxi(2,ceili(a.distance_to(b)*2))
@@ -825,6 +821,7 @@ func special() -> void:
 	match weapon:
 		0:
 			block_time=1.5
+			animate_actor(player,"parry",0.55)
 			say("Riposte: extended parry window.",2)
 		1:
 			smoke_time=4.0
@@ -837,7 +834,7 @@ func special() -> void:
 					g.hp-=55
 					g.stun=1.4
 					if g.hp<=0:
-						g.node.queue_free()
+						fall_actor(g.node)
 						guards.erase(g)
 			crime(25,"Sweeping strike.")
 		3:
@@ -852,6 +849,17 @@ func in_attack_arc(n: Node3D,reach: float) -> bool:
 	if d.length()<1.2: return true
 	return player.transform.basis.z.dot(d.normalized())>0.30
 
+func animate_actor(n: Node3D,pose: String,duration: float,style: int=0) -> void:
+	if not is_instance_valid(n): return
+	var m=n.get_node_or_null("Motion")
+	if m: m.play(pose,duration,style)
+
+func fall_actor(n: Node3D) -> void:
+	if not is_instance_valid(n): return
+	var m=n.get_node_or_null("Motion")
+	if m: m.play("fall",0.48)
+	else: n.queue_free()
+
 func attack() -> void:
 	if jailed or life.indoor or life.hiding or not life.roof.is_empty() or life.leap_time>0: return
 	var w=WEAPONS[weapon]
@@ -860,14 +868,16 @@ func attack() -> void:
 	stamina-=w[5]
 	attack_flash=0.13
 	strike_visual=0.22
+	animate_actor(player,"swing",minf(0.52,w[4]),weapon)
 	if life.hit_bounty(w[2],w[3]): return
 	if contract_active and not target_down and job_kind=="blade" and in_attack_arc(target,w[3]):
 		target_hp-=w[2]
 		if target_hp<=0:
-			target.queue_free()
+			fall_actor(target)
 			target_down=true
 			crime(75,"Target defeated. Escape and bank your reward.")
 		else:
+			animate_actor(target,"hit",0.28)
 			target_marker.text="!"
 			crime(35,"Target hit! Keep fighting or retreat.")
 		return
@@ -882,10 +892,10 @@ func attack() -> void:
 		nearest.hp-=w[2]
 		nearest.stun=0.65
 		nearest["windup"]=0.0
-		nearest.node.scale=Vector3(1.10,0.85,1.10)
+		animate_actor(nearest.node,"hit",0.32)
 		crime(28,"Guard hit.")
 		if nearest.hp<=0:
-			nearest.node.queue_free()
+			fall_actor(nearest.node)
 			guards.erase(nearest)
 			run_loot+=10
 			crime(18,"Guard defeated. +10 unbanked gold.")
@@ -929,7 +939,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	match event.keycode:
 		KEY_Q: angle-=PI/2
 		KEY_TAB: angle+=PI/2
-		KEY_E: interact()
+		KEY_E:
+			animate_actor(player,"interact",0.32)
+			interact()
 		KEY_SPACE: attack()
 		KEY_G: special()
 		KEY_P: life.start_pick()
@@ -938,6 +950,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_F:
 			if stamina>=10 and not life.indoor:
 				block_time=0.38
+				animate_actor(player,"parry",0.38)
 				stamina-=10
 		KEY_M: map_open=not map_open
 		KEY_1:
@@ -1013,16 +1026,21 @@ func update_guard(g: Dictionary, dt: float, sprint: bool) -> bool:
 		g.alert.text="!!"
 		if g.windup<=0:
 			g.attack_wait=1.15
+			animate_actor(n,"guard_strike",0.28)
 			if detected and distance<2.0 and evade_time<=0:
 				if block_time>0:
 					g.stun=1.25
+					animate_actor(n,"hit",0.35)
+					animate_actor(player,"parry",0.3)
 					block_time=0
 					say("Parry! Guard staggered.",1.5)
 				else:
 					health=maxf(0,health-(22 if g.elite else 13))
 					guard_hit_flash=0.18
+					animate_actor(player,"hit",0.28)
 	elif detected and distance<1.75 and g.attack_wait<=0:
 		g["windup"]=0.42
+		animate_actor(n,"windup",0.42)
 	else:
 		if g.stun<=0: navigate(g,goal,speed,dt)
 	return detected
@@ -1038,9 +1056,7 @@ func _physics_process(dt: float) -> void:
 	evade_time=maxf(0,evade_time-dt)
 	strike_visual=maxf(0,strike_visual-dt)
 	guard_hit_flash=maxf(0,guard_hit_flash-dt)
-	var weapon_node=player.get_node_or_null("Weapon")
-	if weapon_node: weapon_node.rotation.x=sin(strike_visual/0.22*PI)*1.7
-	player.scale=Vector3(1.06,0.92,1.06) if guard_hit_flash>0 else Vector3.ONE
+
 	ability_cd=maxf(0,ability_cd-dt)
 	smoke_time=maxf(0,smoke_time-dt)
 	attack_cd=maxf(0,attack_cd-dt)
@@ -1081,6 +1097,7 @@ func _physics_process(dt: float) -> void:
 		stamina-=22
 		dodge_cd=0.7
 		evade_time=0.30
+		animate_actor(player,"dodge",0.30)
 		for i in range(7): move_actor(player,motion*0.26)
 	if not life.move_override(motion*speed*dt,dt): move_actor(player,motion*speed*dt)
 	if contract_active and not target_down and is_instance_valid(target) and job_kind=="blade":
@@ -1330,7 +1347,8 @@ func can_quiet_job() -> bool:
 
 func try_quiet_job() -> bool:
 	if not can_quiet_job(): return false
-	target.queue_free()
+	fall_actor(target)
+	animate_actor(player,"swing",0.3,1)
 	target_down=true
 	clean_job=true
 	crime(12,"Quiet takedown. Optional clean approach bonus earned.")
