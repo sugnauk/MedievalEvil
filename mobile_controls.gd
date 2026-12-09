@@ -12,6 +12,7 @@ var enabled=false
 var last_menu=false
 var radius=85.0
 var status_label: Label
+var dodge_pending=false
 var viewport_size=Vector2.ZERO
 
 func setup(t) -> void:
@@ -75,6 +76,7 @@ func reset() -> void:
 	movement=Vector2.ZERO
 	sprint=false
 	dodge=false
+	dodge_pending=false
 	joystick_id=-1
 	touches.clear()
 
@@ -92,7 +94,12 @@ func update_stick(p: Vector2) -> void:
 	if movement.length()<0.12: movement=Vector2.ZERO
 
 func _input(event: InputEvent) -> void:
-	if not enabled or not is_instance_valid(town): return
+	if not is_instance_valid(town): return
+	if not enabled and event is InputEventScreenTouch and event.pressed:
+		enabled=true
+		visible=true
+		layout()
+	if not enabled: return
 	if event is InputEventScreenTouch:
 		var id=event.index
 		if event.pressed:
@@ -108,11 +115,14 @@ func press(id: int,p: Vector2) -> void:
 	var pool=menu_buttons if town.paused_menu else buttons
 	for key in pool:
 		if pool[key].rect.has_point(p):
+			if town.paused_menu and key.is_valid_int() and town.menu_mode=="pause": return
 			if town.paused_menu and key=="next" and town.menu_mode!="board": return
 			if town.paused_menu and key=="tunnel" and town.menu_mode!="hq": return
 			touches[id]=key
 			if key=="sprint": sprint=true
-			elif key=="dodge": dodge=true
+			elif key=="dodge":
+				dodge=true
+				dodge_pending=true
 			else: town.handle_control_key(pool[key].key)
 			get_viewport().set_input_as_handled()
 			return
