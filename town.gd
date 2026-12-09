@@ -5,6 +5,9 @@ var life = preload("res://world_life.gd").new()
 var evade_time=0.0
 var strike_visual=0.0
 var guard_hit_flash=0.0
+var weather_overlay: Control
+var pixel_rect: ColorRect
+var clean_job=false
 const SAVE = "user://medieval_evil.cfg"
 const LIMIT = 39
 const INK = Color("#202c35")
@@ -206,6 +209,24 @@ func house(x: float,z: float,w: float,d: float,style: int) -> void:
 	elif district=="Market":
 		for i in range(6):
 			box(n,Vector3(-w*0.42+i*w*0.168,1.9,d/2+0.48),Vector3(w*0.168,0.12,0.9),Color("#a75b45") if i%2==0 else Color("#dbca9e"),"cloth")
+	# Distinct facade silhouettes, all with the same collision footprint.
+	if district=="Old Town":
+		box(n,Vector3(0,h*0.72,0),Vector3(w+0.28,h*0.44,d+0.24),wall_col,"plaster")
+		for side in [-1,1]:
+			for xx in [-1,1]:
+				var brace=box(n,Vector3(xx*w*0.23,h*0.73,side*(d/2+0.17)),Vector3(0.11,h*0.53,0.11),Color("#554337"),"wood")
+				brace.rotation.z=xx*0.55
+	elif district=="Abbey":
+		for xx in [-1,0,1]:
+			box(n,Vector3(xx*w*0.26,h*0.67,d/2+0.09),Vector3(0.40,1.55,0.13),Color("#474d5b"))
+			box(n,Vector3(xx*w*0.26,h*0.67,d/2+0.16),Vector3(0.08,1.55,0.08),Color("#ba9c64"))
+	elif district=="Docks":
+		for xx in [-1,1]:
+			box(n,Vector3(xx*w*0.32,0.85,d/2+0.12),Vector3(1.15,1.65,0.16),Color("#58452f"),"wood")
+	elif district=="Palace":
+		for xx in [-1,1]:
+			box(n,Vector3(xx*w*0.38,h*0.5,d/2+0.16),Vector3(0.42,h,0.44),Color("#c2b9a3"),"stone")
+		box(n,Vector3(0,h*0.82,d/2+0.19),Vector3(1.35,0.8,0.12),Color("#81453d"),"cloth")
 	walls.append(Rect2(x-w/2,z-d/2,w,d))
 	houses.append({"node":n,"roof":roof,"bounds":Rect2(x-w/2,z-d/2,w,d),"roof_y":h+1.25})
 
@@ -437,6 +458,7 @@ func _ready() -> void:
 	camera.near=0.1
 	camera.far=140.0
 	camera.make_current()
+	build_visual_layers()
 	build_hud()
 	life.setup(self)
 	refresh_hq()
@@ -456,6 +478,7 @@ func make_label(parent: Control, size: int, color: Color=Color("#f0e5ce")) -> La
 
 func build_hud() -> void:
 	var layer=CanvasLayer.new()
+	layer.layer=3
 	add_child(layer)
 	var root=Control.new()
 	layer.add_child(root)
@@ -497,7 +520,7 @@ func build_hud() -> void:
 	action_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	action_label.position=Vector2(15,570)
 	var help=make_label(root,14)
-	help.text="WASD Move  •  Shift Sprint  •  E Interact  •  Space Attack  •  G Ability  •  F Parry  •  Ctrl Dodge  •  P Pickpocket  •  C Climb  •  M Map"
+	help.text="WASD Move  •  Shift Sprint  •  E Interact  •  Space Attack  •  G Ability  •  F Parry  •  Ctrl Dodge  •  P Pickpocket  •  C Climb  •  M Map  •  V Pixels"
 	help.position=Vector2(15,616)
 	map_label=make_label(root,16)
 	map_label.position=Vector2(850,15)
@@ -612,6 +635,7 @@ func start_contract(id: int=-1) -> void:
 	free_job=jobs_done.has(id)
 	var data=JOBS[id]
 	job_kind=data[4]
+	clean_job=false
 	cargo_picked=false
 	var p: Vector2=Vector2(23,27) if job_kind=="cargo" else data[2]
 	target_home=Vector3(p.x,0,p.y)
@@ -653,7 +677,7 @@ func cash_out() -> void:
 	gold+=roundi(run_loot*(1.25 if hq_owned.has(2) else 1.0))
 	run_loot=0
 	if contract_active and target_down:
-		gold+=reward
+		gold+=reward+(60 if clean_job else 0)
 		infamy+=2 if active_job==9 else 1
 		if not jobs_done.has(active_job): jobs_done.append(active_job)
 		completed=jobs_done.size()
@@ -681,6 +705,7 @@ func interact() -> void:
 		life.emerge()
 		return
 	if not life.roof.is_empty() or life.leap_time>0: return
+	if try_quiet_job(): return
 	if collect_job(): return
 	if life.rob_caravan(): return
 	var o=nearest_object()
@@ -894,6 +919,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_G: special()
 		KEY_P: life.start_pick()
 		KEY_C: life.traverse()
+		KEY_V: pixel_rect.visible=not pixel_rect.visible
 		KEY_F:
 			if stamina>=10 and not life.indoor:
 				block_time=0.38
@@ -1096,10 +1122,12 @@ func _physics_process(dt: float) -> void:
 	if contract_active and not target_down and is_instance_valid(target):
 		target_marker.visible=near(target,8)
 		if near(target,WEAPONS[weapon][3] if job_kind=="blade" else 2.5): action_label.text="[SPACE] Engage" if job_kind=="blade" else "[E] Secure objective"
+		if can_quiet_job(): action_label.text="[E] Quiet takedown (+60g)"
 	for item in objects:
 		item.marker.visible=not item.used and near(item.node,4)
 	map_label.text="%02d:%02d  |  %s\n%s  •  %s" % [int(clock_time),int(fmod(clock_time,1.0)*60),ROLES[outfit],WEAPONS[weapon][0],"G: Ready" if ability_cd<=0 else "G: "+str(ceili(ability_cd))+"s"]
 	life.tick(dt)
+	weather_overlay.weather=life.weather
 	if life.hiding: action_label.text="[E] Emerge"
 	elif not life.roof.is_empty(): action_label.text="[C] Leap / descend"
 	elif not life.nearest_citizen().is_empty() and action_label.text=="": action_label.text="[P] Pickpocket"
@@ -1253,3 +1281,35 @@ func build_landmarks() -> void:
 	box(self,Vector3(-4.5,1.7,36),Vector3(0.22,3.4,0.22),Color("#655137"),"wood")
 	box(self,Vector3(4.5,1.7,36),Vector3(0.22,3.4,0.22),Color("#655137"),"wood")
 	box(self,Vector3(0,3.35,36),Vector3(9.3,0.22,0.5),Color("#805b37"),"wood")
+
+
+func build_visual_layers() -> void:
+	var render_layer=CanvasLayer.new()
+	render_layer.layer=1
+	add_child(render_layer)
+	pixel_rect=ColorRect.new()
+	render_layer.add_child(pixel_rect)
+	pixel_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	pixel_rect.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	var shader_mat=ShaderMaterial.new()
+	shader_mat.shader=preload("res://art/pixel_view.gdshader")
+	pixel_rect.material=shader_mat
+	var atmosphere=CanvasLayer.new()
+	atmosphere.layer=2
+	add_child(atmosphere)
+	weather_overlay=preload("res://art/weather_overlay.gd").new()
+	atmosphere.add_child(weather_overlay)
+	weather_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+func can_quiet_job() -> bool:
+	if not contract_active or target_down or job_kind!="blade" or not near(target,1.65) or heat>12: return false
+	var direction=(player.position-target.position).normalized()
+	return target.transform.basis.z.dot(direction)<-0.25
+
+func try_quiet_job() -> bool:
+	if not can_quiet_job(): return false
+	target.queue_free()
+	target_down=true
+	clean_job=true
+	crime(12,"Quiet takedown. Optional clean approach bonus earned.")
+	return true
