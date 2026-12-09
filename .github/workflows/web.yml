@@ -54,6 +54,37 @@ jobs:
           test -s build/web/index.wasm
           test -s build/web/index.pck
           touch build/web/.nojekyll
+      - name: Browser rendering regression test
+        run: |
+          python -m pip install playwright pillow
+          python -m playwright install --with-deps chromium
+          python -m http.server 8765 --directory build/web >/tmp/webserver.log 2>&1 &
+          python - <<'PY'
+          from playwright.sync_api import sync_playwright
+          from PIL import Image
+          from collections import Counter
+          import io
+          with sync_playwright() as p:
+              browser = p.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-dev-shm-usage"])
+              page = browser.new_page(viewport={"width": 1152, "height": 648})
+              page.on("console", lambda m: print(m.type, m.text))
+              page.goto("http://127.0.0.1:8765/")
+              page.wait_for_function("window.medievalEvilReady === true", timeout=120000)
+              page.wait_for_timeout(4000)
+              shot = page.screenshot(path="/tmp/browser-render.png")
+              image = Image.open(io.BytesIO(shot)).convert("RGB")
+              pixels = image.crop((240, 240, 820, 520)).getdata()
+              colors = Counter(tuple(v // 12 for v in pixel) for pixel in pixels)
+              dominant = colors.most_common(1)[0][1] / len(pixels)
+              print("World color bins:", len(colors), "dominant fraction:", dominant)
+              assert len(colors) >= 12 and dominant < 0.90, "3D world is blank or nearly uniform"
+              browser.close()
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-render-screenshot
+          path: /tmp/browser-render.png
       - uses: actions/upload-artifact@v4
         with:
           name: medieval-evil-web
