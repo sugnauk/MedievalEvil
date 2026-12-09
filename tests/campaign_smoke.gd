@@ -113,6 +113,15 @@ func run() -> void:
 	if not check(abs(town.player.get_node("Weapon").rotation.z)>0.1,"swing changes weapon pose"): return
 	town.animate_actor(town.player,"dodge",0.3)
 	if not check(animator.clip=="dodge","dodge animation interrupts swing"): return
+	var mobile=town.mobile_controls
+	if not check(is_instance_valid(mobile),"mobile controls initialized"): return
+	mobile.enabled=true
+	mobile.update_stick(mobile.joystick_center+Vector2(mobile.radius,0))
+	if not check(town.movement_input().x>0.9,"mobile joystick feeds movement"): return
+	mobile.joystick_id=10
+	mobile.release(10)
+	if not check(town.movement_input()==Vector2.ZERO,"joystick release stops movement"): return
+	mobile.reset()
 	print("ALL CAMPAIGN TESTS PASSED")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(town.SAVE))
 	quit(0)
