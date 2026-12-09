@@ -329,8 +329,9 @@ func leave_room() -> void:
 
 func room_tick(dt: float) -> void:
 	town.message_timer=maxf(0,town.message_timer-dt)
-	var x=float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A))
-	var y=float(Input.is_physical_key_pressed(KEY_W))-float(Input.is_physical_key_pressed(KEY_S))
+	var input=town.movement_input()
+	var x=input.x
+	var y=-input.y
 	var f=-town.camera.global_transform.basis.z
 	f.y=0
 	var r=town.camera.global_transform.basis.x
