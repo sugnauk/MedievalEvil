@@ -1105,10 +1105,11 @@ func _physics_process(dt: float) -> void:
 		speed+=2.7
 		stamina=maxf(0,stamina-dt*16)
 	else: stamina=minf(100,stamina+dt*(31 if hq_owned.has(1) else 23))
-	if (Input.is_physical_key_pressed(KEY_CTRL) or (is_instance_valid(mobile_controls) and mobile_controls.dodge)) and dodge_cd<=0 and stamina>=22 and motion.length()>0 and not life.concealment():
+	if (Input.is_physical_key_pressed(KEY_CTRL) or (is_instance_valid(mobile_controls) and (mobile_controls.dodge or mobile_controls.dodge_pending))) and dodge_cd<=0 and stamina>=22 and motion.length()>0 and not life.concealment():
 		stamina-=22
 		dodge_cd=0.7
 		evade_time=0.30
+		if is_instance_valid(mobile_controls): mobile_controls.dodge_pending=false
 		animate_actor(player,"dodge",0.30)
 		for i in range(7): move_actor(player,motion*0.26)
 	if not life.move_override(motion*speed*dt,dt): move_actor(player,motion*speed*dt)
@@ -1405,12 +1406,10 @@ func update_mobile_layout() -> void:
 	var on=mobile_controls.enabled
 	desktop_help.visible=not on
 	var screen=get_viewport().get_visible_rect().size
-	var hud_root=hud.get_parent().get_parent().get_parent()
 	var panel=hud.get_parent().get_parent()
 	panel.position=Vector2(12,10)
 	map_label.visible=not on
 	compass.position=Vector2(screen.x-300,78) if on else Vector2(850,70)
 	action_label.position=Vector2(screen.x*0.36,screen.y-235) if on else Vector2(15,570)
 	menu.position=Vector2(maxf(12,(screen.x-580)/2),maxf(10,(screen.y-480)/2)) if on else Vector2(285,130)
-	var map=hud_root.get_child(hud_root.get_child_count()-1)
-	# Map visibility and position are owned by city_map.gd.
+	if is_instance_valid(life.weather_label): life.weather_label.visible=not on
