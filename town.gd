@@ -16,6 +16,40 @@ const CONTRACTS = [
 	["The Lord Regent", "Palace", Vector2(0,-33), 700, 4],
 	["The King", "Palace", Vector2(0,-33), 1000, 4]
 ]
+const JOBS = [
+	["Tax Collector","Market",Vector2(-18,-14),120,"blade",[]],
+	["Silk Ledger","Market",Vector2(-20,-19),110,"theft",[]],
+	["Dockside Delivery","Docks",Vector2(23,19),100,"cargo",[]],
+	["The Captain","Barracks",Vector2(24,-17),260,"blade",[0]],
+	["Abbey Relic","Abbey",Vector2(-25,23),230,"theft",[1]],
+	["Smugglers' Route","Barracks",Vector2(26,-20),220,"cargo",[2]],
+	["Lord Regent","Palace",Vector2(0,-33),500,"blade",[3]],
+	["Royal Treasury","Palace",Vector2(-10,-32),460,"theft",[4]],
+	["Crown's Seal","Palace",Vector2(10,-32),440,"cargo",[5]],
+	["The King","Palace",Vector2(0,-33),1000,"blade",[]]
+]
+const WEAPONS = [["Sword",0,35,2.25,0.52,12],["Dagger",140,22,1.65,0.28,7],["War axe",240,64,2.45,0.94,25],["Spear",210,40,3.5,0.68,16]]
+const HQ_ITEMS = [["Infirmary",120],["Training yard",180],["Fence network",220],["Escape tunnel",300]]
+var jobs_done: Array = []
+var active_job = -1
+var job_kind = ""
+var job_options: Array = []
+var job_page = 0
+var menu_mode = ""
+var weapons_owned: Array = [0]
+var weapon = 0
+var hq_owned: Array = []
+var hq_props: Node3D
+var jailed = false
+var jail_stage = 0
+var jail_root: Node3D
+var jail_guard: Node3D
+var jail_gate: Node3D
+var jail_key: Node3D
+var jail_alert = 0.0
+var jail_clock = 0.0
+var ability_cd = 0.0
+var smoke_time = 0.0
 var player: Node3D
 var camera: Camera3D
 var sun: DirectionalLight3D
@@ -213,6 +247,7 @@ func build_city() -> void:
 	point_of_interest(Vector3(0,0,-26),"NOBLE COAT",CLOTHES[4],"outfit",4)
 	point_of_interest(Vector3(3,0,31),"FENCE / SHOP",Color("#c89a52"),"shop")
 	point_of_interest(Vector3(-3,0,31),"HEALER",Color("#a9cd9a"),"heal")
+	point_of_interest(Vector3(0,0,35),"HEADQUARTERS",Color("#b9955c"),"hq")
 	for p in [Vector2(-19,-18),Vector2(27,20),Vector2(-27,27),Vector2(27,-20),Vector2(14,32),Vector2(-27,6),Vector2(13,3),Vector2(-12,25)]:
 		point_of_interest(Vector3(p.x,0,p.y),"Stash",Color("#cba34e"),"loot",rng.randi_range(20,55))
 
@@ -315,6 +350,15 @@ func load_progress() -> void:
 	completed = clampi(int(cfg.get_value("progress","completed",0)),0,CONTRACTS.size())
 	upgrades = cfg.get_value("progress","upgrades",[0,0,0])
 	unlocked = cfg.get_value("progress","unlocked",[true,false,false,false,false])
+	jobs_done=cfg.get_value("career","jobs",[])
+	if not cfg.has_section_key("career","jobs"):
+		for i in range(mini(completed,8)): jobs_done.append([0,2,4,3,7,8,6,9][i])
+	completed=jobs_done.size()
+	weapons_owned=cfg.get_value("career","weapons",[0])
+	weapon=clampi(int(cfg.get_value("career","weapon",0)),0,3)
+	if not weapons_owned.has(weapon): weapon=0
+	hq_owned=cfg.get_value("career","hq",[])
+	jailed=bool(cfg.get_value("career","jailed",false))
 
 func save_progress() -> void:
 	var cfg = ConfigFile.new()
@@ -323,6 +367,11 @@ func save_progress() -> void:
 	cfg.set_value("progress","completed",completed)
 	cfg.set_value("progress","upgrades",upgrades)
 	cfg.set_value("progress","unlocked",unlocked)
+	cfg.set_value("career","jobs",jobs_done)
+	cfg.set_value("career","weapons",weapons_owned)
+	cfg.set_value("career","weapon",weapon)
+	cfg.set_value("career","hq",hq_owned)
+	cfg.set_value("career","jailed",jailed)
 	cfg.save(SAVE)
 
 func _ready() -> void:
@@ -366,6 +415,9 @@ func _ready() -> void:
 	camera.far=140.0
 	camera.make_current()
 	build_hud()
+	refresh_hq()
+	refresh_weapon()
+	if jailed: enter_jail(false)
 	update_camera()
 	say("Welcome to Old Town. Visit the contract board in the Market, or explore freely.",12)
 	if OS.has_feature("web"):
@@ -493,39 +545,90 @@ func crime(amount: float, text: String) -> void:
 	search_time=7.0
 	say(text)
 
-func start_contract() -> void:
+func available_jobs() -> Array:
+	var out=[]
+	var mastery=int(jobs_done.has(6))+int(jobs_done.has(7))+int(jobs_done.has(8))
+	for i in range(JOBS.size()):
+		if jobs_done.has(i): continue
+		if i==9 and mastery<2: continue
+		var ok=true
+		for req in JOBS[i][5]:
+			if not jobs_done.has(req): ok=false
+		if ok: out.append(i)
+	if out.is_empty(): out=[0,1,2]
+	return out
+
+func show_board() -> void:
 	if contract_active:
-		say("You already have a contract.")
+		say("Finish your current job first.")
 		return
-	free_job=completed>=CONTRACTS.size()
-	var data=CONTRACTS[rng.randi_range(0,6)] if free_job else CONTRACTS[completed]
+	job_options=available_jobs()
+	job_page=0
+	menu_mode="board"
+	paused_menu=true
+	menu.show()
+	render_board()
+
+func render_board() -> void:
+	var lines="THE UNDERWORLD / CONTRACTS\nChoose your path to the Crown.\n\n"
+	for j in range(job_page*5,mini(job_page*5+5,job_options.size())):
+		var data=JOBS[job_options[j]]
+		lines+="%d  %s / %s / %dg\n" % [j%5+1,data[0],str(data[4]).capitalize(),data[3]]
+	lines+="\n1–5 Choose  |  N Next page  |  Esc Close"
+	menu_text.text=lines
+
+func start_contract(id: int=-1) -> void:
+	if contract_active or jailed: return
+	var options=available_jobs()
+	if id==-1: id=options[0]
+	if not options.has(id): return
+	active_job=id
+	free_job=jobs_done.has(id)
+	var data=JOBS[id]
+	job_kind=data[4]
 	var p: Vector2=data[2]
-	target=actor(Vector3(p.x,0,p.y),Color("#c5a14e"),"target")
+	target_home=Vector3(p.x,0,p.y)
+	if not clear_at(target_home): target_home=random_clear(target_home,3)
 	target_name=str(data[0])
-	target_hp=60.0+float(mini(completed,7))*15.0
-	target_marker=sign3(target,target_name,Vector3(0,2.6,0),Color("#ffdc85"))
-	target_home=target.position
+	target_hp=60.0+float(data[5].size())*40.0+(65 if id==9 else 0)
+	if job_kind=="blade":
+		target=actor(target_home,Color("#c5a14e"),"target")
+	else:
+		target=Node3D.new()
+		add_child(target)
+		target.position=target_home
+		art.chest(target,Vector3.ZERO)
+	target_marker=sign3(target,"!",Vector3(0,2,0),Color("#ffdc85"))
 	target_ai={"node":target,"goal":random_clear(target_home,4),"path":[],"replan":0.0}
-	reward=data[3]+(150 if free_job else 0)
+	reward=data[3]+(50 if free_job else 0)
 	contract_active=true
 	target_down=false
-	say("Contract accepted: "+str(data[0])+" • "+str(data[1]),8)
+	paused_menu=false
+	menu.hide()
+	say("New job: "+target_name+" / "+str(data[1]),7)
+
+func collect_job() -> bool:
+	if not contract_active or target_down or job_kind=="blade" or not near(target,2.5): return false
+	target.queue_free()
+	target_down=true
+	crime(35 if job_kind=="theft" else 12,"Objective secured. Return to headquarters.")
+	return true
 
 func cash_out() -> void:
-	gold+=run_loot
+	gold+=roundi(run_loot*(1.25 if hq_owned.has(2) else 1.0))
 	run_loot=0
 	if contract_active and target_down:
 		gold+=reward
-		infamy+=1
-		if not free_job: completed+=1
+		infamy+=2 if active_job==9 else 1
+		if not jobs_done.has(active_job): jobs_done.append(active_job)
+		completed=jobs_done.size()
 		contract_active=false
 		target_down=false
-		say("Contract complete! +%d gold. Campaign %d/8." % [reward,completed],8)
-		if completed==CONTRACTS.size() and not free_job:
-			say("THE CROWN HAS FALLEN. The city is yours. New contracts remain available.",12)
+		say("Contract complete! +%d gold." % reward,7)
+		if active_job==9: say("THE CROWN HAS FALLEN. Continue your career.",12)
 	else:
-		say("Safehouse: loot banked and health restored.")
-	health=100
+		say("Headquarters: loot banked.")
+	health=100 if hq_owned.has(0) else maxf(health,75)
 	save_progress()
 	for o in objects:
 		if o.type=="loot" and o.used:
@@ -533,6 +636,10 @@ func cash_out() -> void:
 			o.node.show()
 
 func interact() -> void:
+	if jailed:
+		jail_interact()
+		return
+	if collect_job(): return
 	var o=nearest_object()
 	if o.is_empty():
 		say("Nothing nearby to interact with.",2)
@@ -543,7 +650,8 @@ func interact() -> void:
 				say("Lose the pursuit before entering your safehouse.")
 			else:
 				cash_out()
-		"board": start_contract()
+		"board": show_board()
+		"hq": show_hq()
 		"outfit":
 			if heat>30:
 				say("Cannot change clothes during active pursuit.")
@@ -554,10 +662,8 @@ func interact() -> void:
 			o.node.hide()
 			run_loot+=o.val
 			crime(30,"Stole %d gold. Bank it at your safehouse." % o.val)
-		"shop":
-			paused_menu=true
-			menu.show()
-			menu_text.text="THE FENCE\n\n1  Sharpen blade — %d gold (level %d)\n2  Reinforced coat — %d gold (level %d)\n3  Better boots — %d gold (level %d)\n\nPress 1–3 to buy. Esc to leave." % [100*(upgrades[0]+1),upgrades[0],100*(upgrades[1]+1),upgrades[1],100*(upgrades[2]+1),upgrades[2]]
+		"shop": show_shop()
+
 		"heal":
 			if gold>=20:
 				gold-=20
@@ -566,43 +672,122 @@ func interact() -> void:
 				say("Healed for 20 gold.")
 			else: say("Healing costs 20 gold.")
 
+func show_shop() -> void:
+	menu_mode="shop"
+	paused_menu=true
+	menu.show()
+	menu_text.text="THE ARMOURY\n\n"
+	for i in range(WEAPONS.size()):
+		var item=WEAPONS[i]
+		menu_text.text+="%d  %s  %s\n" % [i+1,item[0],"Equipped" if weapon==i else "Owned" if weapons_owned.has(i) else str(item[1])+"g"]
+	menu_text.text+="\nSword: riposte | Dagger: vanish | Axe: sweep | Spear: lunge\n1–4 Equip / purchase  |  Esc Close"
+
 func buy(i: int) -> void:
-	var cost=100*(upgrades[i]+1)
-	if upgrades[i]>=5:
-		say("Already at maximum level.")
-	elif gold>=cost:
-		gold-=cost
-		upgrades[i]+=1
-		save_progress()
-		say("Upgrade purchased.")
-	else: say("Not enough banked gold.")
+	if i<0 or i>=WEAPONS.size(): return
+	if not weapons_owned.has(i):
+		if gold<WEAPONS[i][1]:
+			say("Not enough gold.")
+			return
+		gold-=WEAPONS[i][1]
+		weapons_owned.append(i)
+	weapon=i
+	refresh_weapon()
+	save_progress()
 	paused_menu=false
 	menu.hide()
+	say("Equipped "+str(WEAPONS[i][0]))
+
+func show_hq() -> void:
+	if heat>12:
+		say("Lose the guards first.")
+		return
+	menu_mode="hq"
+	paused_menu=true
+	menu.show()
+	menu_text.text="YOUR HEADQUARTERS\n\n"
+	for i in range(HQ_ITEMS.size()):
+		menu_text.text+="%d  %s  %s\n" % [i+1,HQ_ITEMS[i][0],"Built" if hq_owned.has(i) else str(HQ_ITEMS[i][1])+"g"]
+	menu_text.text+="\nHeal fully / Faster stamina / +25% loot / Tunnel travel\n1–4 Build  |  T Tunnel  |  Esc Close"
+
+func buy_hq(i: int) -> void:
+	if hq_owned.has(i) or gold<HQ_ITEMS[i][1]: return
+	gold-=HQ_ITEMS[i][1]
+	hq_owned.append(i)
+	refresh_hq()
+	save_progress()
+	show_hq()
+
+func refresh_weapon() -> void:
+	if not is_instance_valid(player): return
+	var old=player.get_node_or_null("Weapon")
+	if old:
+		player.remove_child(old)
+		old.queue_free()
+	var n=Node3D.new()
+	n.name="Weapon"
+	player.add_child(n)
+	n.position=Vector3(0.46,0.68,0.12)
+	var length=[0.85,0.42,0.65,1.55][weapon]
+	box(n,Vector3(0,length*0.4,0),Vector3(0.09,length,0.10),Color("#74563b"),"wood")
+	if weapon==2:
+		box(n,Vector3(0.13,length*0.8,0),Vector3(0.38,0.31,0.12),Color("#aeb8bc"),"stone")
+	else:
+		box(n,Vector3(0,length*0.76,0),Vector3(0.11,length*0.58,0.10),Color("#bdc6c6"))
+
+func special() -> void:
+	if jailed or ability_cd>0 or stamina<20: return
+	stamina-=20
+	ability_cd=8.0
+	match weapon:
+		0:
+			block_time=1.5
+			say("Riposte: extended parry window.",2)
+		1:
+			smoke_time=4.0
+			heat=maxf(0,heat-25)
+			say("Vanish: briefly concealed.",2)
+		2:
+			attack_flash=0.28
+			for g in guards.duplicate():
+				if near(g.node,3.0):
+					g.hp-=55
+					g.stun=1.4
+					if g.hp<=0:
+						g.node.queue_free()
+						guards.erase(g)
+			crime(25,"Sweeping strike.")
+		3:
+			for i in range(9): move_actor(player,player.transform.basis.z*0.28)
+			attack_cd=0
+			attack()
+			say("Spear lunge.",2)
 
 func attack() -> void:
-	if attack_cd>0 or stamina<12: return
-	attack_cd=0.52
-	stamina-=12
+	if jailed: return
+	var w=WEAPONS[weapon]
+	if attack_cd>0 or stamina<w[5]: return
+	attack_cd=w[4]
+	stamina-=w[5]
 	attack_flash=0.13
-	if contract_active and not target_down and near(target,2.25):
-		target_hp-=35+upgrades[0]*12
+	if contract_active and not target_down and job_kind=="blade" and near(target,w[3]):
+		target_hp-=w[2]
 		if target_hp<=0:
 			target.queue_free()
 			target_down=true
 			crime(75,"Target defeated. Escape and bank your reward.")
 		else:
-			target_marker.text=target_name+"  •  "+str(ceili(target_hp))+" HP"
+			target_marker.text="!"
 			crime(35,"Target hit! Keep fighting or retreat.")
 		return
 	var nearest={}
-	var dist=2.0
+	var dist=float(w[3])
 	for g in guards:
 		var d=player.position.distance_to(g.node.position)
 		if d<dist:
 			dist=d
 			nearest=g
 	if not nearest.is_empty():
-		nearest.hp-=35+upgrades[0]*12
+		nearest.hp-=w[2]
 		nearest.stun=0.65
 		crime(28,"Guard hit.")
 		if nearest.hp<=0:
@@ -622,21 +807,36 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if event.keycode==KEY_ESCAPE:
 		paused_menu=not paused_menu
 		menu.visible=paused_menu
+		menu_mode="pause" if paused_menu else ""
 		if paused_menu:
-			menu_text.text="MEDIEVAL EVIL\n\nCampaign: %d / 8\nBanked gold: %d | Infamy: %d\n\nEsc Resume   R Return to safehouse\nProgress saves when you bank loot or buy upgrades." % [completed,gold,infamy]
-		return
-	if event.keycode==KEY_R:
-		get_tree().reload_current_scene()
+			menu_text.text="MEDIEVAL EVIL\n\nCareer jobs: %d / 10\nGold: %d   Infamy: %d\nWeapon: %s\n\nEsc Resume" % [completed,gold,infamy,WEAPONS[weapon][0]]
 		return
 	if paused_menu:
-		if menu_text.text.begins_with("THE FENCE") and event.keycode in [KEY_1,KEY_2,KEY_3]: buy(event.keycode-KEY_1)
+		if menu_mode=="board" and event.keycode==KEY_N:
+			job_page=(job_page+1)%maxi(1,ceili(job_options.size()/5.0))
+			render_board()
+		elif menu_mode=="hq" and event.keycode==KEY_T and hq_owned.has(3):
+			paused_menu=false
+			menu.hide()
+			player.position=Vector3(23,0,25)
+			say("Reached the Docks through your tunnel.")
+		elif event.keycode>=KEY_1 and event.keycode<=KEY_5:
+			var i=event.keycode-KEY_1
+			if menu_mode=="board" and job_page*5+i<job_options.size(): start_contract(job_options[job_page*5+i])
+			elif menu_mode=="shop" and i<4: buy(i)
+			elif menu_mode=="hq" and i<4: buy_hq(i)
 		return
-	if caught: return
+	if jailed:
+		if event.keycode==KEY_E: jail_interact()
+		if event.keycode==KEY_Q: angle-=PI/2
+		if event.keycode==KEY_TAB: angle+=PI/2
+		return
 	match event.keycode:
 		KEY_Q: angle-=PI/2
 		KEY_TAB: angle+=PI/2
 		KEY_E: interact()
 		KEY_SPACE: attack()
+		KEY_G: special()
 		KEY_F:
 			if stamina>=10:
 				block_time=0.38
@@ -678,7 +878,7 @@ func update_guard(g: Dictionary, dt: float, sprint: bool) -> bool:
 	if sees and (suspicious or heat>15):
 		g.suspicion=minf(100,g.suspicion+dt*(80 if heat>20 else 35))
 	else: g.suspicion=maxf(0,g.suspicion-dt*24)
-	var detected=sees and (g.suspicion>35 or heat>20)
+	var detected=sees and (g.suspicion>35 or heat>20) and smoke_time<=0
 	if detected:
 		g.state="pursuit"
 		last_seen=player.position
@@ -707,12 +907,16 @@ func update_guard(g: Dictionary, dt: float, sprint: bool) -> bool:
 			block_time=0
 			say("Parry! Guard staggered.",1.5)
 		else:
-			health=maxf(0,health-dt*maxf(4,18-upgrades[1]*2.5))
+			health=maxf(0,health-dt*18)
 	return detected
 
 func _physics_process(dt: float) -> void:
 	if not is_instance_valid(player) or paused_menu: return
-	if caught: return
+	if jailed:
+		jail_tick(dt)
+		return
+	ability_cd=maxf(0,ability_cd-dt)
+	smoke_time=maxf(0,smoke_time-dt)
 	attack_cd=maxf(0,attack_cd-dt)
 	attack_flash=maxf(0,attack_flash-dt)
 	attack_ring.visible=attack_flash>0
@@ -740,18 +944,18 @@ func _physics_process(dt: float) -> void:
 	right.y=0
 	var motion=(right.normalized()*x-f*y).normalized()
 	var sprint=Input.is_physical_key_pressed(KEY_SHIFT) and stamina>3 and motion.length()>0
-	var speed=4.3+upgrades[2]*0.22
+	var speed=4.3 if weapon!=2 else 4.0
 	if sprint:
 		speed+=2.7
 		stamina=maxf(0,stamina-dt*16)
-	else: stamina=minf(100,stamina+dt*23)
+	else: stamina=minf(100,stamina+dt*(31 if hq_owned.has(1) else 23))
 	if Input.is_physical_key_pressed(KEY_CTRL) and dodge_cd<=0 and stamina>=22 and motion.length()>0:
 		stamina-=22
 		dodge_cd=0.7
 		for i in range(7): move_actor(player,motion*0.26)
 	move_actor(player,motion*speed*dt)
-	if contract_active and not target_down and is_instance_valid(target):
-		if target_hp < 60.0+float(mini(completed,7))*15.0:
+	if contract_active and not target_down and is_instance_valid(target) and job_kind=="blade":
+		if target_hp < 60.0+float(JOBS[active_job][5].size())*40.0+(65 if active_job==9 else 0):
 			if target.position.distance_to(target_ai.goal)<0.7 or target.position.distance_to(player.position)<3:
 				var away=(target.position-player.position).normalized()
 				target_ai.goal=random_clear(target.position+away*4,2)
@@ -779,12 +983,9 @@ func _physics_process(dt: float) -> void:
 		if p.distance_to(player.position)>7: make_guard(p,true)
 		backup_timer=9
 	if health<=0:
-		caught=true
-		run_loot=0
-		gold=maxi(0,gold-25)
-		save_progress()
-		menu.show()
-		menu_text.text="CAPTURED\n\nUnbanked loot lost. 25 gold confiscated.\nYour campaign and upgrades are saved.\n\nPress R to return to your safehouse."
+		enter_jail(true)
+		return
+
 	update_camera()
 	active_zone=zone(player.position)
 	var level=clampi(ceili(heat/20.0),0,5)
@@ -812,3 +1013,121 @@ func _physics_process(dt: float) -> void:
 	action_label.text="[E] "+str(o.name) if not o.is_empty() else ""
 	if contract_active and not target_down and near(target,2.25): action_label.text="[SPACE] Engage target"
 	map_label.text="%02d:%02d\n%s\n%s\nN: Palace\nW: Market / Abbey\nE: Barracks / Docks\nS: Old Town" % [int(clock_time),int(fmod(clock_time,1.0)*60),event_name,"MAP VIEW" if map_open else "M: Overview"]
+
+
+func refresh_hq() -> void:
+	if is_instance_valid(hq_props):
+		remove_child(hq_props)
+		hq_props.queue_free()
+	hq_props=Node3D.new()
+	add_child(hq_props)
+	if hq_owned.has(0):
+		box(hq_props,Vector3(-3.6,0.35,34),Vector3(1.3,0.7,0.7),Color("#b7b39a"),"cloth")
+		art.chest(hq_props,Vector3(-4,0,35))
+	if hq_owned.has(1):
+		box(hq_props,Vector3(4,0.9,34),Vector3(0.3,1.8,0.3),Color("#856441"),"wood")
+		box(hq_props,Vector3(4,1.2,34),Vector3(1.1,0.7,0.45),Color("#a68d60"),"cloth")
+	if hq_owned.has(2):
+		art.stall(hq_props,Vector3(-5,0,37),Color("#558477"))
+	if hq_owned.has(3):
+		box(hq_props,Vector3(5,0.08,37),Vector3(1.8,0.16,1.8),Color("#554131"),"wood")
+		box(hq_props,Vector3(5,0.2,37),Vector3(1.3,0.08,0.12),Color("#b69c6e"))
+
+func enter_jail(penalty: bool) -> void:
+	if penalty:
+		gold=maxi(0,gold-25)
+		run_loot=0
+		if is_instance_valid(target): target.queue_free()
+		contract_active=false
+		target_down=false
+	jailed=true
+	jail_stage=0
+	jail_alert=0
+	jail_clock=0
+	health=100
+	heat=0
+	stamina=100
+	map_open=false
+	paused_menu=false
+	menu.hide()
+	player.position=Vector3(60,0,0)
+	if not is_instance_valid(jail_root):
+		jail_root=Node3D.new()
+		add_child(jail_root)
+		box(jail_root,Vector3(60,-0.16,0),Vector3(12,0.3,12),Color("#77746b"),"stone")
+		for x in [54,66]:
+			box(jail_root,Vector3(x,1.25,0),Vector3(0.4,2.5,12),Color("#6d6d64"),"stone")
+		box(jail_root,Vector3(60,1.25,-6),Vector3(12,2.5,0.4),Color("#6d6d64"),"stone")
+		for x in [56,64]:
+			box(jail_root,Vector3(x,1.25,6),Vector3(4,2.5,0.4),Color("#6d6d64"),"stone")
+		jail_gate=Node3D.new()
+		jail_root.add_child(jail_gate)
+		for x in [-1.5,-1,-0.5,0,0.5,1,1.5]:
+			box(jail_gate,Vector3(60+x,1.1,6),Vector3(0.10,2.2,0.12),Color("#515659"))
+		jail_key=Node3D.new()
+		jail_root.add_child(jail_key)
+		jail_key.position=Vector3(56.5,0,-3.5)
+		art.chest(jail_key,Vector3.ZERO)
+		jail_guard=actor(Vector3(63,0,1),Color("#9f5142"),"guard")
+		jail_guard.reparent(jail_root)
+	jail_root.show()
+	jail_gate.show()
+	jail_key.show()
+	save_progress()
+	say("Captured. Reach the workbench, then escape past the sentry.",9)
+
+func jail_interact() -> void:
+	if jail_stage==0 and near(jail_key,2):
+		jail_stage=1
+		jail_key.hide()
+		jail_gate.hide()
+		say("Gate unlocked. Avoid the sentry and reach the exit.")
+	elif jail_stage==1 and player.position.distance_to(Vector3(60,0,5.3))<2.0:
+		escape_jail()
+	else:
+		say("Find the workbench, then the gate.",2)
+
+func escape_jail() -> void:
+	jailed=false
+	jail_root.hide()
+	health=75
+	heat=30
+	incident_time=2
+	player.position=Vector3(23,0,25)
+	last_seen=player.position
+	save_progress()
+	say("Escaped! Lose the guards before returning home.",6)
+
+func jail_tick(dt: float) -> void:
+	jail_clock+=dt
+	message_timer=maxf(0,message_timer-dt)
+	var input=Vector2(float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),float(Input.is_physical_key_pressed(KEY_W))-float(Input.is_physical_key_pressed(KEY_S)))
+	var forward=-camera.global_transform.basis.z
+	forward.y=0
+	var right=camera.global_transform.basis.x
+	right.y=0
+	var motion=(right.normalized()*input.x+forward.normalized()*input.y).normalized()
+	player.position.x=clampf(player.position.x+motion.x*3.6*dt,54.6,65.4)
+	player.position.z=clampf(player.position.z+motion.z*3.6*dt,-5.4,5.4)
+	if motion.length()>0.1: player.rotation.y=atan2(motion.x,motion.z)
+	jail_guard.position=Vector3(60+3.5*sin(jail_clock*0.8),0,1.7+1.4*cos(jail_clock*0.8))
+	if player.position.distance_to(jail_guard.position)<2.5:
+		jail_alert=minf(100,jail_alert+dt*48)
+	else: jail_alert=maxf(0,jail_alert-dt*35)
+	if jail_alert>=100:
+		player.position=Vector3(60,0,-1)
+		jail_stage=0
+		jail_alert=0
+		jail_key.show()
+		jail_gate.show()
+		say("The sentry caught you. Try again.",4)
+	update_camera()
+	hud.text="THE GAOL | Suspicion %d%%" % jail_alert
+	health_bar.value=100
+	heat_bar.value=jail_alert
+	stamina_bar.value=100
+	objective_label.text="Reach the workbench" if jail_stage==0 else "Reach the southern gate"
+	map_label.text="PRISON BREAK"
+	compass.text=""
+	action_label.text="[E] Workbench" if jail_stage==0 and near(jail_key,2) else "[E] Escape" if jail_stage==1 and player.position.distance_to(Vector3(60,0,5.3))<2 else ""
+	toast.text=notice if message_timer>0 else ""
