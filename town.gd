@@ -1,5 +1,6 @@
 extends Node3D
 # Medieval Evil: original, self-contained isometric crime sandbox.
+var art = preload("res://art/medieval_art.gd").new()
 const SAVE = "user://medieval_evil.cfg"
 const LIMIT = 39
 const INK = Color("#202c35")
@@ -81,7 +82,7 @@ var map_open = false
 var minimap: Control
 var minimap_draw: Node2D
 
-func box(p: Node3D, pos: Vector3, size: Vector3, color: Color) -> MeshInstance3D:
+func box(p: Node3D, pos: Vector3, size: Vector3, color: Color, texture_kind: String = "") -> MeshInstance3D:
 	var m = MeshInstance3D.new()
 	var b = BoxMesh.new()
 	b.size = size
@@ -89,6 +90,8 @@ func box(p: Node3D, pos: Vector3, size: Vector3, color: Color) -> MeshInstance3D
 	var mat = StandardMaterial3D.new()
 	mat.albedo_color = color
 	mat.roughness = 0.95
+	if texture_kind!="":
+		mat=art.material(texture_kind,color,Vector3(0.7,0.7,0.7))
 	m.material_override = mat
 	p.add_child(m)
 	m.position = pos
@@ -110,13 +113,17 @@ func actor(pos: Vector3, col: Color, kind: String = "civilian") -> Node3D:
 	var n = Node3D.new()
 	add_child(n)
 	n.position = pos
-	box(n,Vector3(0,0.76,0),Vector3(0.62,0.72,0.43),col)
+	box(n,Vector3(0,0.76,0),Vector3(0.62,0.72,0.43),col,"cloth").material_override=art.material("cloth",col).duplicate()
 	box(n,Vector3(0,1.31,0),Vector3(0.43,0.43,0.42),Color("#d4ad88"))
-	box(n,Vector3(0,1.55,0),Vector3(0.53,0.15,0.54),Color("#55463a") if kind!="guard" else Color("#88939a"))
+	box(n,Vector3(0,1.55,0),Vector3(0.53,0.15,0.54),Color("#55463a") if kind!="guard" else Color("#88939a"),"cloth")
 	for s in [-1,1]:
-		box(n,Vector3(s*0.2,0.25,0),Vector3(0.24,0.48,0.27),Color("#36343a"))
-		box(n,Vector3(s*0.4,0.78,0),Vector3(0.17,0.59,0.21),col.darkened(0.12))
+		box(n,Vector3(s*0.2,0.25,0),Vector3(0.24,0.48,0.27),Color("#36343a"),"cloth")
+		box(n,Vector3(s*0.4,0.78,0),Vector3(0.17,0.59,0.21),col.darkened(0.12),"cloth")
 	box(n,Vector3(0,0.48,0),Vector3(0.65,0.10,0.46),Color("#513d2a"))
+	if kind=="player" or kind=="target":
+		var cape=box(n,Vector3(0,0.72,-0.29),Vector3(0.62,0.92,0.1),col.darkened(0.27),"cloth")
+		cape.rotation.x=-0.18
+		box(n,Vector3(0,1.44,-0.11),Vector3(0.55,0.36,0.30),col.darkened(0.25),"cloth")
 	if kind=="guard":
 		box(n,Vector3(0.52,0.8,0),Vector3(0.08,1.1,0.12),Color("#bbc1c2"))
 		box(n,Vector3(-0.44,0.72,0.14),Vector3(0.12,0.64,0.54),Color("#854039"))
@@ -128,19 +135,24 @@ func house(x: float,z: float,w: float,d: float,style: int) -> void:
 	n.position = Vector3(x,0,z)
 	var h = 2.6+float(style%3)*0.6
 	var wall_col = [Color("#bda985"),Color("#a4a09a"),Color("#b59875"),Color("#9a9890")][style%4]
-	box(n,Vector3(0,h/2,0),Vector3(w,h,d),wall_col)
-	var roof = box(n,Vector3(0,h+0.58,0),Vector3(w+0.5,1.2,d+0.5),Color("#6e473d") if style%2==0 else Color("#48565c"))
+	box(n,Vector3(0,h/2,0),Vector3(w,h,d),wall_col,"plaster")
+	var roof = box(n,Vector3(0,h+0.58,0),Vector3(w+0.5,1.2,d+0.5),Color("#8b5144") if style%2==0 else Color("#526775"),"roof")
 	var pitched=PrismMesh.new()
 	pitched.size=Vector3(w+0.5,1.2,d+0.5)
 	roof.mesh=pitched
 	for side in [-1,1]:
 		for xx in [-1,0,1]:
-			box(n,Vector3(xx*w*0.42,h/2,side*(d/2+0.025)),Vector3(0.13,h,0.07),Color("#584637"))
-		box(n,Vector3(0,h*0.66,side*(d/2+0.04)),Vector3(w,0.14,0.1),Color("#584637"))
+			box(n,Vector3(xx*w*0.42,h/2,side*(d/2+0.025)),Vector3(0.13,h,0.07),Color("#584637"),"wood")
+		box(n,Vector3(0,h*0.66,side*(d/2+0.04)),Vector3(w,0.14,0.1),Color("#584637"),"wood")
 		for xx in [-1,1]:
 			box(n,Vector3(xx*w*0.27,h*0.79,side*(d/2+0.07)),Vector3(0.60,0.52,0.08),Color("#464c4d"))
-	box(n,Vector3(0,0.85,d/2+0.07),Vector3(0.85,1.7,0.12),Color("#4b372c"))
-	box(n,Vector3(w*0.3,h+0.85,d*0.2),Vector3(0.6,1.2,0.6),Color("#77766b"))
+	box(n,Vector3(0,0.85,d/2+0.07),Vector3(0.85,1.7,0.12),Color("#4b372c"),"wood")
+	box(n,Vector3(w*0.3,h+0.85,d*0.2),Vector3(0.6,1.2,0.6),Color("#77766b"),"stone")
+	box(n,Vector3(0,0.20,0),Vector3(w+0.09,0.40,d+0.09),Color("#8b897c"),"stone")
+	for side in [-1,1]:
+		for xx in [-1,1]:
+			box(n,Vector3(xx*w*0.27,h*0.79,side*(d/2+0.12)),Vector3(0.08,0.52,0.08),Color("#9a8058"),"wood")
+			box(n,Vector3(xx*w*0.27,h*0.79,side*(d/2+0.12)),Vector3(0.60,0.08,0.08),Color("#9a8058"),"wood")
 	walls.append(Rect2(x-w/2,z-d/2,w,d))
 	houses.append({"node":n,"roof":roof})
 
@@ -149,22 +161,28 @@ func point_of_interest(pos: Vector3, title: String, color: Color, kind: String, 
 	add_child(n)
 	n.position = pos
 	box(n,Vector3(0,0.15,0),Vector3(1.65,0.30,1.65),color.darkened(0.35))
-	box(n,Vector3(0,0.48,0),Vector3(0.75,0.65,0.75),color)
+	if kind=="loot":
+		art.chest(n,Vector3.ZERO)
+	elif kind=="board":
+		box(n,Vector3(0,1.0,0),Vector3(0.18,2,0.18),Color("#655039"),"wood")
+		box(n,Vector3(0,1.45,0),Vector3(1.5,0.9,0.15),Color("#c5ad7b"),"wood")
+	else:
+		box(n,Vector3(0,0.48,0),Vector3(0.75,0.65,0.75),color,"cloth")
 	sign3(n,title,Vector3(0,2.1,0),color.lightened(0.35))
 	objects.append({"node":n,"type":kind,"val":val,"name":title,"used":false})
 
 func plaza(x: float,z: float,title: String,col: Color) -> void:
-	box(self,Vector3(x,0.025,z),Vector3(13,0.04,13),col)
+	box(self,Vector3(x,0.025,z),Vector3(13,0.04,13),col,"cobble")
 	var n = Node3D.new()
 	add_child(n)
 	n.position=Vector3(x,0,z)
 	sign3(n,title,Vector3(0,3.4,0),Color("#e2ce9e"))
 
 func build_city() -> void:
-	box(self,Vector3(0,-0.22,0),Vector3(80,0.4,80),Color("#777a70"))
+	box(self,Vector3(0,-0.22,0),Vector3(80,0.4,80),Color("#777a70"),"cobble")
 	for x in range(-36,37,4):
 		for z in range(-36,37,4):
-			box(self,Vector3(x,-0.005,z),Vector3(3.94,0.04,3.94),Color("#858479").darkened(float(abs(x*19+z*13)%7)*0.018))
+			box(self,Vector3(x,-0.005,z),Vector3(3.94,0.04,3.94),Color("#a09c8a").darkened(float(abs(x*19+z*13)%7)*0.018),"cobble")
 	plaza(-18,-14,"MARKET",Color("#91836a"))
 	plaza(23,19,"DOCKS",Color("#777d70"))
 	plaza(-25,23,"ABBEY",Color("#8e8a7b"))
@@ -182,10 +200,11 @@ func build_city() -> void:
 		var a = layout[i]
 		house(a[0],a[1],a[2],a[3],i)
 	for x in [-36,-28,-20,-12,-4,4,12,20,28,36]:
-		box(self,Vector3(x,0.75,-38.7),Vector3(7.8,1.5,0.5),Color("#65665c"))
+		box(self,Vector3(x,0.75,-38.7),Vector3(7.8,1.5,0.5),Color("#858378"),"stone")
 	for x in [18,23,28]:
-		box(self,Vector3(x,0.12,38),Vector3(3,0.3,3.3),Color("#6f543b"))
-	box(self,Vector3(26,-0.12,39.1),Vector3(26,0.12,1.5),Color("#446c75"))
+		box(self,Vector3(x,0.12,38),Vector3(3,0.3,3.3),Color("#6f543b"),"wood")
+	box(self,Vector3(26,-0.12,39.1),Vector3(26,0.12,1.5),Color("#446c75"),"water")
+	art.decorate(self)
 	point_of_interest(Vector3(0,0,31),"SAFEHOUSE",Color("#59a978"),"home")
 	point_of_interest(Vector3(-18,0,-8),"CONTRACT BOARD",Color("#d2a65e"),"board")
 	point_of_interest(Vector3(-24,0,-9),"MERCHANT",CLOTHES[1],"outfit",1)
@@ -313,13 +332,13 @@ func _ready() -> void:
 	add_child(sun)
 	sun.rotation_degrees=Vector3(-55,-35,0)
 	sun.shadow_enabled=true
-	sun.light_energy=1.15
+	sun.light_energy=1.28
 	ambient=Environment.new()
 	ambient.background_mode=Environment.BG_COLOR
 	ambient.background_color=Color("#26322f")
 	ambient.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
 	ambient.ambient_light_color=Color("#e0d7be")
-	ambient.ambient_light_energy=0.72
+	ambient.ambient_light_energy=0.82
 	var world = WorldEnvironment.new()
 	world.environment=ambient
 	add_child(world)
@@ -705,8 +724,8 @@ func _physics_process(dt: float) -> void:
 		event_name=["Market festival","Royal procession","Evening watch","Quiet streets"][rng.randi_range(0,3)]
 		say("City event: "+event_name,4)
 	var night=clock_time>20 or clock_time<6
-	sun.light_energy=0.36 if night else 1.15
-	ambient.ambient_light_energy=0.45 if night else 0.72
+	sun.light_energy=0.50 if night else 1.28
+	ambient.ambient_light_energy=0.55 if night else 0.82
 	var x=float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A))
 	var y=float(Input.is_physical_key_pressed(KEY_S))-float(Input.is_physical_key_pressed(KEY_W))
 	var f=-camera.global_transform.basis.z
