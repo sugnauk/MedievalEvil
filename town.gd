@@ -33,6 +33,7 @@ const HQ_ITEMS = [["Infirmary",120],["Training yard",180],["Fence network",220],
 var jobs_done: Array = []
 var active_job = -1
 var job_kind = ""
+var cargo_picked = false
 var job_options: Array = []
 var job_page = 0
 var menu_mode = ""
@@ -134,11 +135,11 @@ func box(p: Node3D, pos: Vector3, size: Vector3, color: Color, texture_kind: Str
 func sign3(p: Node3D, txt: String, pos: Vector3, col: Color = Color.WHITE) -> Label3D:
 	var l = Label3D.new()
 	l.text = txt
-	l.font_size = 42
-	l.pixel_size = 0.018
+	l.font_size = 26
+	l.pixel_size = 0.012
 	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	l.modulate = col
-	l.outline_size = 10
+	l.outline_size = 5
 	p.add_child(l)
 	l.position = pos
 	return l
@@ -167,9 +168,15 @@ func house(x: float,z: float,w: float,d: float,style: int) -> void:
 	var n = Node3D.new()
 	add_child(n)
 	n.position = Vector3(x,0,z)
+	var district=zone(Vector3(x,0,z))
 	var h = 2.6+float(style%3)*0.6
+	if district=="Palace": h+=1.8
+	if district=="Docks": h-=0.45
+	if district=="Abbey": h+=0.7
 	var wall_col = [Color("#bda985"),Color("#a4a09a"),Color("#b59875"),Color("#9a9890")][style%4]
-	box(n,Vector3(0,h/2,0),Vector3(w,h,d),wall_col,"plaster")
+	if district=="Palace" or district=="Abbey": wall_col=Color("#a9a79a")
+	if district=="Docks": wall_col=Color("#887353")
+	box(n,Vector3(0,h/2,0),Vector3(w,h,d),wall_col,"stone" if district=="Palace" or district=="Abbey" else "plaster")
 	var roof = box(n,Vector3(0,h+0.58,0),Vector3(w+0.5,1.2,d+0.5),Color("#8b5144") if style%2==0 else Color("#526775"),"roof")
 	var pitched=PrismMesh.new()
 	pitched.size=Vector3(w+0.5,1.2,d+0.5)
@@ -187,6 +194,14 @@ func house(x: float,z: float,w: float,d: float,style: int) -> void:
 		for xx in [-1,1]:
 			box(n,Vector3(xx*w*0.27,h*0.79,side*(d/2+0.12)),Vector3(0.08,0.52,0.08),Color("#9a8058"),"wood")
 			box(n,Vector3(xx*w*0.27,h*0.79,side*(d/2+0.12)),Vector3(0.60,0.08,0.08),Color("#9a8058"),"wood")
+	if district=="Palace" or district=="Barracks":
+		for xx in [-1,0,1]:
+			box(n,Vector3(xx*w*0.31,h+0.9,d/2),Vector3(0.55,0.7,0.55),Color("#a7a292"),"stone")
+	elif district=="Docks":
+		box(n,Vector3(0,1.7,d/2+0.18),Vector3(w*0.76,0.3,0.35),Color("#62472f"),"wood")
+	elif district=="Market":
+		for i in range(6):
+			box(n,Vector3(-w*0.42+i*w*0.168,1.9,d/2+0.48),Vector3(w*0.168,0.12,0.9),Color("#a75b45") if i%2==0 else Color("#dbca9e"),"cloth")
 	walls.append(Rect2(x-w/2,z-d/2,w,d))
 	houses.append({"node":n,"roof":roof})
 
@@ -202,15 +217,16 @@ func point_of_interest(pos: Vector3, title: String, color: Color, kind: String, 
 		box(n,Vector3(0,1.45,0),Vector3(1.5,0.9,0.15),Color("#c5ad7b"),"wood")
 	else:
 		box(n,Vector3(0,0.48,0),Vector3(0.75,0.65,0.75),color,"cloth")
-	sign3(n,title,Vector3(0,2.1,0),color.lightened(0.35))
-	objects.append({"node":n,"type":kind,"val":val,"name":title,"used":false})
+	var marker=sign3(n,"+",Vector3(0,1.8,0),color.lightened(0.35))
+	marker.hide()
+	objects.append({"node":n,"type":kind,"val":val,"name":title,"used":false,"marker":marker})
 
 func plaza(x: float,z: float,title: String,col: Color) -> void:
 	box(self,Vector3(x,0.025,z),Vector3(13,0.04,13),col,"cobble")
 	var n = Node3D.new()
 	add_child(n)
 	n.position=Vector3(x,0,z)
-	sign3(n,title,Vector3(0,3.4,0),Color("#e2ce9e"))
+	n.name=title.capitalize()
 
 func build_city() -> void:
 	box(self,Vector3(0,-0.22,0),Vector3(80,0.4,80),Color("#777a70"),"cobble")
@@ -239,6 +255,7 @@ func build_city() -> void:
 		box(self,Vector3(x,0.12,38),Vector3(3,0.3,3.3),Color("#6f543b"),"wood")
 	box(self,Vector3(26,-0.12,39.1),Vector3(26,0.12,1.5),Color("#446c75"),"water")
 	art.decorate(self)
+	build_landmarks()
 	point_of_interest(Vector3(0,0,31),"SAFEHOUSE",Color("#59a978"),"home")
 	point_of_interest(Vector3(-18,0,-8),"CONTRACT BOARD",Color("#d2a65e"),"board")
 	point_of_interest(Vector3(-24,0,-9),"MERCHANT",CLOTHES[1],"outfit",1)
@@ -440,10 +457,11 @@ func build_hud() -> void:
 	var panel=PanelContainer.new()
 	root.add_child(panel)
 	panel.position=Vector2(14,14)
-	panel.custom_minimum_size=Vector2(540,0)
+	panel.custom_minimum_size=Vector2(345,0)
+	panel.add_theme_stylebox_override("panel",parchment_style())
 	var stack=VBoxContainer.new()
 	panel.add_child(stack)
-	hud=make_label(stack,19)
+	hud=make_label(stack,16)
 	health_bar=ProgressBar.new()
 	health_bar.custom_minimum_size=Vector2(0,11)
 	health_bar.show_percentage=false
@@ -462,9 +480,9 @@ func build_hud() -> void:
 		pair[0].add_theme_stylebox_override("fill",style)
 	objective_label=make_label(stack,16,Color("#f1d291"))
 	objective_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-	objective_label.custom_minimum_size=Vector2(520,0)
+	objective_label.custom_minimum_size=Vector2(330,0)
 	toast=make_label(root,18)
-	toast.position=Vector2(18,190)
+	toast.position=Vector2(18,122)
 	toast.add_theme_color_override("font_shadow_color",Color.BLACK)
 	toast.add_theme_constant_override("shadow_offset_x",2)
 	toast.add_theme_constant_override("shadow_offset_y",2)
@@ -472,17 +490,18 @@ func build_hud() -> void:
 	action_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	action_label.position=Vector2(15,570)
 	var help=make_label(root,14)
-	help.text="WASD Move  •  Shift Sprint  •  E Interact  •  Space Attack  •  F Parry  •  Ctrl Dodge  •  Q/Tab Rotate  •  M Map  •  Esc Menu"
+	help.text="WASD Move  •  Shift Sprint  •  E Interact  •  Space Attack  •  G Ability  •  F Parry  •  Ctrl Dodge  •  Q/Tab Rotate  •  M Map"
 	help.position=Vector2(15,616)
 	map_label=make_label(root,16)
 	map_label.position=Vector2(850,15)
 	compass=make_label(root,18,Color("#e9d5a1"))
-	compass.position=Vector2(850,195)
+	compass.position=Vector2(850,70)
 	map_label.add_theme_color_override("font_shadow_color",Color.BLACK)
 	menu=PanelContainer.new()
 	root.add_child(menu)
 	menu.position=Vector2(285,130)
 	menu.custom_minimum_size=Vector2(580,360)
+	menu.add_theme_stylebox_override("panel",parchment_style())
 	var v=VBoxContainer.new()
 	menu.add_child(v)
 	menu_text=make_label(v,20)
@@ -586,7 +605,8 @@ func start_contract(id: int=-1) -> void:
 	free_job=jobs_done.has(id)
 	var data=JOBS[id]
 	job_kind=data[4]
-	var p: Vector2=data[2]
+	cargo_picked=false
+	var p: Vector2=Vector2(23,27) if job_kind=="cargo" else data[2]
 	target_home=Vector3(p.x,0,p.y)
 	if not clear_at(target_home): target_home=random_clear(target_home,3)
 	target_name=str(data[0])
@@ -609,6 +629,13 @@ func start_contract(id: int=-1) -> void:
 
 func collect_job() -> bool:
 	if not contract_active or target_down or job_kind=="blade" or not near(target,2.5): return false
+	if job_kind=="cargo" and not cargo_picked:
+		cargo_picked=true
+		var p: Vector2=JOBS[active_job][2]
+		target.position=Vector3(p.x,0,p.y)
+		if not clear_at(target.position): target.position=random_clear(target.position,3)
+		crime(12,"Cargo collected. Deliver it to the marked district.")
+		return true
 	target.queue_free()
 	target_down=true
 	crime(35 if job_kind=="theft" else 12,"Objective secured. Return to headquarters.")
@@ -900,6 +927,7 @@ func update_guard(g: Dictionary, dt: float, sprint: bool) -> bool:
 		g.goal=random_clear(g.home,7)
 		goal=g.goal
 	g.alert.text="!" if g.state=="pursuit" else "?" if g.state=="search" or g.suspicion>12 else ""
+	g.alert.visible=distance<12
 	if g.stun<=0: navigate(g,goal,speed,dt)
 	if detected and distance<1.35 and g.stun<=0:
 		if block_time>0:
@@ -989,14 +1017,14 @@ func _physics_process(dt: float) -> void:
 	update_camera()
 	active_zone=zone(player.position)
 	var level=clampi(ceili(heat/20.0),0,5)
-	hud.text="MEDIEVAL EVIL  |  %d gold (+%d)  |  Infamy %d\n%s  •  %s  •  Wanted %d/5  •  Stamina %d" % [gold,run_loot,infamy,active_zone,ROLES[outfit],level,stamina]
+	hud.text="%s  |  %dg (+%d)  |  %s" % [active_zone,gold,run_loot,"WANTED "+str(level)+"/5" if level>0 else "Unnoticed"]
 	health_bar.value=health
 	heat_bar.value=heat
 	stamina_bar.value=stamina
-	var task="Explore or visit the Market contract board."
+	var task="Visit the Market board or explore."
 	var destination=Vector3(-18,0,-8)
 	if contract_active:
-		task="Lose pursuit and return to the Old Town safehouse." if target_down else "Contract: "+target_name
+		task="Return to Old Town when safe." if target_down else ("Eliminate: " if job_kind=="blade" else "Deliver: " if cargo_picked else "Collect: ")+target_name
 		destination=Vector3(0,0,31) if target_down or not is_instance_valid(target) else target.position
 		if not target_down and is_instance_valid(target):
 			task+="  |  %d m" % player.position.distance_to(target.position)
@@ -1007,12 +1035,16 @@ func _physics_process(dt: float) -> void:
 	var screen_y=direction.dot(camera_forward.normalized())
 	var arrow="↑" if abs(screen_y)>abs(screen_x) and screen_y>0 else "↓" if abs(screen_y)>abs(screen_x) else "→" if screen_x>0 else "←"
 	compass.text="%s  Objective  %dm" % [arrow,direction.length()]
-	objective_label.text="Campaign %d/8  •  %s" % [completed,task]
+	objective_label.text=task
 	toast.text=notice if message_timer>0 else ""
 	var o=nearest_object()
 	action_label.text="[E] "+str(o.name) if not o.is_empty() else ""
-	if contract_active and not target_down and near(target,2.25): action_label.text="[SPACE] Engage target"
-	map_label.text="%02d:%02d\n%s\n%s\nN: Palace\nW: Market / Abbey\nE: Barracks / Docks\nS: Old Town" % [int(clock_time),int(fmod(clock_time,1.0)*60),event_name,"MAP VIEW" if map_open else "M: Overview"]
+	if contract_active and not target_down and is_instance_valid(target):
+		target_marker.visible=near(target,8)
+		if near(target,WEAPONS[weapon][3] if job_kind=="blade" else 2.5): action_label.text="[SPACE] Engage" if job_kind=="blade" else "[E] Secure objective"
+	for item in objects:
+		item.marker.visible=not item.used and near(item.node,4)
+	map_label.text="%02d:%02d  |  %s\n%s  •  %s" % [int(clock_time),int(fmod(clock_time,1.0)*60),ROLES[outfit],WEAPONS[weapon][0],"G: Ready" if ability_cd<=0 else "G: "+str(ceili(ability_cd))+"s"]
 
 
 func refresh_hq() -> void:
@@ -1131,3 +1163,35 @@ func jail_tick(dt: float) -> void:
 	compass.text=""
 	action_label.text="[E] Workbench" if jail_stage==0 and near(jail_key,2) else "[E] Escape" if jail_stage==1 and player.position.distance_to(Vector3(60,0,5.3))<2 else ""
 	toast.text=notice if message_timer>0 else ""
+
+
+func parchment_style() -> StyleBoxFlat:
+	var s=StyleBoxFlat.new()
+	s.bg_color=Color("#211e19e8")
+	s.border_color=Color("#987a47")
+	s.set_border_width_all(1)
+	s.content_margin_left=12
+	s.content_margin_right=12
+	s.content_margin_top=8
+	s.content_margin_bottom=8
+	return s
+
+func build_landmarks() -> void:
+	var abbey=Node3D.new()
+	add_child(abbey)
+	abbey.position=Vector3(-38,0,24)
+	box(abbey,Vector3(0,3.2,0),Vector3(2.8,6.4,4),Color("#aaa49b"),"stone")
+	box(abbey,Vector3(0,6.7,0),Vector3(3.0,0.5,4.2),Color("#555960"),"roof")
+	box(abbey,Vector3(0,7.7,0),Vector3(0.3,1.6,0.3),Color("#6b5332"),"wood")
+	box(abbey,Vector3(0,8.0,0),Vector3(1.3,0.23,0.3),Color("#6b5332"),"wood")
+	for z in [-1,1]:
+		box(abbey,Vector3(1.42,4.6,z),Vector3(0.08,1.55,0.65),Color("#665b79"))
+	for p in [Vector3(36,0,-22),Vector3(36,0,-8),Vector3(-36,0,-23)]:
+		box(self,p+Vector3(0,1.8,0),Vector3(0.17,3.6,0.17),Color("#665238"),"wood")
+		box(self,p+Vector3(0.6,2.8,0),Vector3(1.1,1.35,0.10),Color("#813c36"),"cloth")
+	for x in [20,29]:
+		box(self,Vector3(x,2.5,38),Vector3(0.3,5,0.3),Color("#795437"),"wood")
+	box(self,Vector3(24.5,5,38),Vector3(9.6,0.32,0.32),Color("#795437"),"wood")
+	box(self,Vector3(-4.5,1.7,36),Vector3(0.22,3.4,0.22),Color("#655137"),"wood")
+	box(self,Vector3(4.5,1.7,36),Vector3(0.22,3.4,0.22),Color("#655137"),"wood")
+	box(self,Vector3(0,3.35,36),Vector3(9.3,0.22,0.5),Color("#805b37"),"wood")
