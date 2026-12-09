@@ -5,9 +5,10 @@ var life = preload("res://world_life.gd").new()
 var evade_time=0.0
 var strike_visual=0.0
 var guard_hit_flash=0.0
-var weather_overlay: Control
+var weather_overlay
 var pixel_rect: ColorRect
 var clean_job=false
+var torch_lights: Array = []
 const SAVE = "user://medieval_evil.cfg"
 const LIMIT = 39
 const INK = Color("#202c35")
@@ -155,6 +156,7 @@ func actor(pos: Vector3, col: Color, kind: String = "civilian") -> Node3D:
 	var n = Node3D.new()
 	add_child(n)
 	n.position = pos
+	n.set_meta("person",true)
 	box(n,Vector3(0,0.76,0),Vector3(0.62,0.72,0.43),col,"cloth").material_override=art.material("cloth",col).duplicate()
 	box(n,Vector3(0,1.31,0),Vector3(0.43,0.43,0.42),Color("#d4ad88"))
 	box(n,Vector3(0,1.55,0),Vector3(0.53,0.15,0.54),Color("#55463a") if kind!="guard" else Color("#88939a"),"cloth")
@@ -165,6 +167,7 @@ func actor(pos: Vector3, col: Color, kind: String = "civilian") -> Node3D:
 	if kind=="player" or kind=="target":
 		var cape=box(n,Vector3(0,0.72,-0.29),Vector3(0.62,0.92,0.1),col.darkened(0.27),"cloth")
 		cape.rotation.x=-0.18
+		n.set_meta("cape",cape)
 		box(n,Vector3(0,1.44,-0.11),Vector3(0.55,0.36,0.30),col.darkened(0.25),"cloth")
 	if kind=="guard":
 		box(n,Vector3(0.52,0.8,0),Vector3(0.08,1.1,0.12),Color("#bbc1c2"))
@@ -334,6 +337,11 @@ func move_actor(n: Node3D, v: Vector3) -> void:
 		if n.get_child_count()>4:
 			n.get_child(3).rotation.x=stride
 			n.get_child(5).rotation.x=-stride
+			if n.get_child_count()>6 and n.has_meta("person"):
+				n.get_child(4).rotation.x=-stride*0.65
+				n.get_child(6).rotation.x=stride*0.65
+			if n.has_meta("cape"):
+				n.get_meta("cape").rotation.x=-0.18-abs(stride)*0.7
 
 func line_clear(a: Vector3,b: Vector3) -> bool:
 	var steps = maxi(2,ceili(a.distance_to(b)*2))
@@ -436,6 +444,10 @@ func _ready() -> void:
 	world.environment=ambient
 	add_child(world)
 	build_city()
+	add_torch(Vector3(0,2.1,33))
+	add_torch(Vector3(-18,2.1,-9))
+	add_torch(Vector3(24,2.1,-11))
+	add_torch(Vector3(-25,2.1,19))
 	build_nav()
 	player=actor(Vector3(0,0,28),CLOTHES[0],"player")
 	attack_ring = MeshInstance3D.new()
@@ -748,12 +760,15 @@ func show_shop() -> void:
 	menu_text.text="THE ARMOURY\n\n"
 	for i in range(WEAPONS.size()):
 		var item=WEAPONS[i]
-		menu_text.text+="%d  %s  %s\n" % [i+1,item[0],"Equipped" if weapon==i else "Owned" if weapons_owned.has(i) else str(item[1])+"g"]
+		menu_text.text+="%d  %s  %s\n" % [i+1,item[0],"Equipped" if weapon==i else "Owned" if weapons_owned.has(i) else str(item[1])+"g" if life.influence+infamy*2>=[0,3,8,8][i] else "Rank locked"]
 	menu_text.text+="\nSword: riposte | Dagger: vanish | Axe: sweep | Spear: lunge\n1–4 Equip / purchase  |  Esc Close"
 
 func buy(i: int) -> void:
 	if i<0 or i>=WEAPONS.size(): return
 	if not weapons_owned.has(i):
+		if life.influence+infamy*2<[0,3,8,8][i]:
+			say("Build your criminal reputation to unlock this weapon.")
+			return
 		if gold<WEAPONS[i][1]:
 			say("Not enough gold.")
 			return
@@ -968,6 +983,8 @@ func update_guard(g: Dictionary, dt: float, sprint: bool) -> bool:
 		search_time=7
 		heat=minf(100,heat+dt*11)
 	elif heat>15 and search_time>0 and (g.state=="pursuit" or n.position.distance_to(last_seen)<13):
+		if g.state!="search":
+			g["search_goal"]=random_clear(last_seen,4.5)
 		g.state="search"
 	else:
 		g.state="patrol"
@@ -977,7 +994,10 @@ func update_guard(g: Dictionary, dt: float, sprint: bool) -> bool:
 		goal=player.position
 		speed=5.2 if g.elite else 4.6
 	elif g.state=="search":
-		goal=last_seen
+		goal=g.get("search_goal",last_seen)
+		if n.position.distance_to(goal)<0.8:
+			g.search_goal=random_clear(last_seen,5.5)
+			goal=g.search_goal
 		speed=3.5
 	elif n.position.distance_to(goal)<0.7:
 		g.goal=random_clear(g.home,7)
@@ -1040,6 +1060,8 @@ func _physics_process(dt: float) -> void:
 		say("City event: "+event_name,4)
 	var night=clock_time>20 or clock_time<6
 	sun.light_energy=0.50 if night else 1.28
+	for light in torch_lights:
+		light.light_energy=(1.6 if night else 0.35)+sin(Time.get_ticks_msec()*0.013+light.position.x)*0.12
 	ambient.ambient_light_energy=0.55 if night else 0.82
 	var x=float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A))
 	var y=float(Input.is_physical_key_pressed(KEY_S))-float(Input.is_physical_key_pressed(KEY_W))
@@ -1313,3 +1335,20 @@ func try_quiet_job() -> bool:
 	clean_job=true
 	crime(12,"Quiet takedown. Optional clean approach bonus earned.")
 	return true
+
+
+func add_torch(p: Vector3) -> void:
+	var lamp=OmniLight3D.new()
+	lamp.light_color=Color("#ffb36a")
+	lamp.light_energy=0.45
+	lamp.omni_range=6.0
+	lamp.omni_attenuation=1.4
+	lamp.shadow_enabled=false
+	add_child(lamp)
+	lamp.position=p
+	torch_lights.append(lamp)
+	var flame=box(self,p,Vector3(0.13,0.24,0.13),Color("#f7ba5b"))
+	var m=flame.material_override as StandardMaterial3D
+	m.emission_enabled=true
+	m.emission=Color("#f5a052")
+	m.emission_energy_multiplier=1.4
