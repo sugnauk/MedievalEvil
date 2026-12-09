@@ -362,9 +362,14 @@ func _ready() -> void:
 	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
 	camera.size=21
 	camera.current=true
+	camera.near=0.1
+	camera.far=140.0
+	camera.make_current()
 	build_hud()
 	update_camera()
 	say("Welcome to Old Town. Visit the contract board in the Market, or explore freely.",12)
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("window.medievalEvilReady = true;")
 
 func make_label(parent: Control, size: int, color: Color=Color("#f0e5ce")) -> Label:
 	var l=Label.new()
@@ -420,7 +425,7 @@ func build_hud() -> void:
 	map_label=make_label(root,16)
 	map_label.position=Vector2(850,15)
 	compass=make_label(root,18,Color("#e9d5a1"))
-	compass.position=Vector2(850,170)
+	compass.position=Vector2(850,195)
 	map_label.add_theme_color_override("font_shadow_color",Color.BLACK)
 	menu=PanelContainer.new()
 	root.add_child(menu)
