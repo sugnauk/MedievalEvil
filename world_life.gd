@@ -124,6 +124,7 @@ func start_pick() -> void:
 		town.say("Move near a citizen to pickpocket.",2)
 		return
 	picking=true
+	town.animate_actor(town.player,"interact",0.45)
 	pick_time=0
 	pick_marker.show()
 	town.say("Press P when the marker reaches the gold zone.",3)
@@ -211,11 +212,12 @@ func hit_bounty(damage: float, reach: float) -> bool:
 	if not bounty_taken or not is_instance_valid(bounty.get("node")) or not town.near(bounty.node,reach): return false
 	if not town.in_attack_arc(bounty.node,reach): return false
 	bounty.hp-=damage
+	town.animate_actor(bounty.node,"hit",0.28)
 	bounty.angry=true
 	bounty.windup=0.0
 	bounty.cooldown=0.5
 	if bounty.hp<=0:
-		bounty.node.queue_free()
+		town.fall_actor(bounty.node)
 		bounty_taken=false
 		bounty_ready=true
 		town.say("Rogue defeated. Return to the bounty notice.")
@@ -393,6 +395,7 @@ func begin_leap(dest: Vector3,next_roof: Dictionary,duration: float) -> void:
 	leap_roof=next_roof
 	leap_duration=duration
 	leap_time=duration
+	town.animate_actor(town.player,"climb" if dest.y>leap_from.y+1.0 else "jump",duration)
 
 func move_override(v: Vector3,dt: float) -> bool:
 	if hiding: return true
@@ -472,6 +475,7 @@ func tick(dt: float) -> void:
 				bounty.marker.text="!!"
 				if bounty.windup<=0:
 					bounty.cooldown=1.0
+					town.animate_actor(bounty.node,"guard_strike",0.28)
 					if dist<2.0 and town.evade_time<=0:
 						if town.block_time>0:
 							town.block_time=0
@@ -480,8 +484,10 @@ func tick(dt: float) -> void:
 						else:
 							town.health=maxf(0,town.health-16)
 							town.guard_hit_flash=0.18
+							town.animate_actor(town.player,"hit",0.28)
 			elif dist<1.6 and bounty.cooldown<=0:
 				bounty.windup=0.45
+				town.animate_actor(bounty.node,"windup",0.45)
 			elif dist>1.6:
 				town.navigate(bounty,town.player.position,3.2,dt)
 		else:
