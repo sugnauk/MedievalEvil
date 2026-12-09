@@ -99,6 +99,20 @@ func run() -> void:
 	if not check(life.businesses.has(0) and town.gold==760,"rank gated criminal business"): return
 	town.load_progress()
 	if not check(life.businesses.has(0) and life.influence==20,"business and influence persist"): return
+	town.paused_menu=false
+	var animator=town.player.get_node_or_null("Motion")
+	if not check(is_instance_valid(animator),"player animation controller exists"): return
+	var guard_anim=town.guards[0].node.get_node_or_null("Motion")
+	if not check(is_instance_valid(guard_anim),"guard animation controller exists"): return
+	var civilian_anim=town.citizens[0].node.get_node_or_null("Motion")
+	if not check(is_instance_valid(civilian_anim),"civilian animation controller exists"): return
+	town.animate_actor(town.player,"swing",0.4,0)
+	if not check(animator.clip=="swing" and animator.clip_time>0,"swing animation starts"): return
+	animator._process(0.15)
+	animator._process(0.04)
+	if not check(abs(town.player.get_node("Weapon").rotation.z)>0.1,"swing changes weapon pose"): return
+	town.animate_actor(town.player,"dodge",0.3)
+	if not check(animator.clip=="dodge","dodge animation interrupts swing"): return
 	print("ALL CAMPAIGN TESTS PASSED")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(town.SAVE))
 	quit(0)
