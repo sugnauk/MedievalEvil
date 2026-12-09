@@ -1,6 +1,8 @@
 extends Node3D
 # Medieval Evil: original, self-contained isometric crime sandbox.
 var art = preload("res://art/medieval_art.gd").new()
+var mobile_controls
+var desktop_help: Label
 var life = preload("res://world_life.gd").new()
 var evade_time=0.0
 var strike_visual=0.0
@@ -469,6 +471,7 @@ func _ready() -> void:
 	build_visual_layers()
 	build_hud()
 	life.setup(self)
+	setup_mobile()
 	refresh_hq()
 	refresh_weapon()
 	if jailed: enter_jail(false)
@@ -528,6 +531,7 @@ func build_hud() -> void:
 	action_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	action_label.position=Vector2(15,570)
 	var help=make_label(root,14)
+	desktop_help=help
 	help.text="WASD Move  •  Shift Sprint  •  E Interact  •  Space Attack  •  G Ability  •  F Parry  •  Ctrl Dodge  •  P Pickpocket  •  C Climb  •  M Map  •  V Pixels"
 	help.position=Vector2(15,616)
 	map_label=make_label(root,16)
@@ -908,7 +912,13 @@ func attack() -> void:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo: return
-	if event.keycode==KEY_ESCAPE:
+	handle_control_key(event.keycode)
+
+func handle_control_key(key: int) -> void:
+	if key==KEY_F8:
+		if is_instance_valid(mobile_controls): mobile_controls.toggle()
+		return
+	if key==KEY_ESCAPE:
 		paused_menu=not paused_menu
 		menu.visible=paused_menu
 		menu_mode="pause" if paused_menu else ""
@@ -916,27 +926,27 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			menu_text.text="MEDIEVAL EVIL\n\nCareer jobs: %d / 10\nGold: %d   Infamy: %d\nWeapon: %s\n\nEsc Resume" % [completed,gold,infamy,WEAPONS[weapon][0]]
 		return
 	if paused_menu:
-		if menu_mode=="board" and event.keycode==KEY_N:
+		if menu_mode=="board" and key==KEY_N:
 			job_page=(job_page+1)%maxi(1,ceili(job_options.size()/5.0))
 			render_board()
-		elif menu_mode=="hq" and event.keycode==KEY_T and hq_owned.has(3):
+		elif menu_mode=="hq" and key==KEY_T and hq_owned.has(3):
 			paused_menu=false
 			menu.hide()
 			player.position=Vector3(23,0,25)
 			say("Reached the Docks through your tunnel.")
-		elif event.keycode>=KEY_1 and event.keycode<=KEY_5:
-			var i=event.keycode-KEY_1
+		elif key>=KEY_1 and key<=KEY_5:
+			var i=key-KEY_1
 			if menu_mode=="board" and job_page*5+i<job_options.size(): start_contract(job_options[job_page*5+i])
 			elif menu_mode=="shop" and i<4: buy(i)
 			elif menu_mode=="hq" and i<4: buy_hq(i)
 			elif menu_mode=="enterprise" and i<4: life.buy_enterprise(i)
 		return
 	if jailed:
-		if event.keycode==KEY_E: jail_interact()
-		if event.keycode==KEY_Q: angle-=PI/2
-		if event.keycode==KEY_TAB: angle+=PI/2
+		if key==KEY_E: jail_interact()
+		if key==KEY_Q: angle-=PI/2
+		if key==KEY_TAB: angle+=PI/2
 		return
-	match event.keycode:
+	match key:
 		KEY_Q: angle-=PI/2
 		KEY_TAB: angle+=PI/2
 		KEY_E:
@@ -956,7 +966,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_1:
 			if unlocked[0] and heat<15: equip(0)
 		KEY_2,KEY_3,KEY_4,KEY_5:
-			var i=event.keycode-KEY_1
+			var i=key-KEY_1
 			if unlocked[i] and heat<15 and player.position.z>26: equip(i)
 
 func update_camera() -> void:
@@ -1046,6 +1056,7 @@ func update_guard(g: Dictionary, dt: float, sprint: bool) -> bool:
 	return detected
 
 func _physics_process(dt: float) -> void:
+	if is_instance_valid(mobile_controls): update_mobile_layout()
 	if not is_instance_valid(player) or paused_menu: return
 	if jailed:
 		jail_tick(dt)
@@ -1079,21 +1090,22 @@ func _physics_process(dt: float) -> void:
 	for light in torch_lights:
 		light.light_energy=(1.6 if night else 0.35)+sin(Time.get_ticks_msec()*0.013+light.position.x)*0.12
 	ambient.ambient_light_energy=0.55 if night else 0.82
-	var x=float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A))
-	var y=float(Input.is_physical_key_pressed(KEY_S))-float(Input.is_physical_key_pressed(KEY_W))
+	var input=movement_input()
+	var x=input.x
+	var y=input.y
 	var f=-camera.global_transform.basis.z
 	f.y=0
 	f=f.normalized()
 	var right=camera.global_transform.basis.x
 	right.y=0
 	var motion=(right.normalized()*x-f*y).normalized()
-	var sprint=Input.is_physical_key_pressed(KEY_SHIFT) and stamina>3 and motion.length()>0
+	var sprint=(Input.is_physical_key_pressed(KEY_SHIFT) or (is_instance_valid(mobile_controls) and mobile_controls.sprint)) and stamina>3 and motion.length()>0
 	var speed=4.3 if weapon!=2 else 4.0
 	if sprint:
 		speed+=2.7
 		stamina=maxf(0,stamina-dt*16)
 	else: stamina=minf(100,stamina+dt*(31 if hq_owned.has(1) else 23))
-	if Input.is_physical_key_pressed(KEY_CTRL) and dodge_cd<=0 and stamina>=22 and motion.length()>0 and not life.concealment():
+	if (Input.is_physical_key_pressed(KEY_CTRL) or (is_instance_valid(mobile_controls) and mobile_controls.dodge)) and dodge_cd<=0 and stamina>=22 and motion.length()>0 and not life.concealment():
 		stamina-=22
 		dodge_cd=0.7
 		evade_time=0.30
@@ -1258,7 +1270,8 @@ func escape_jail() -> void:
 func jail_tick(dt: float) -> void:
 	jail_clock+=dt
 	message_timer=maxf(0,message_timer-dt)
-	var input=Vector2(float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),float(Input.is_physical_key_pressed(KEY_W))-float(Input.is_physical_key_pressed(KEY_S)))
+	var input=movement_input()
+	input.y=-input.y
 	var forward=-camera.global_transform.basis.z
 	forward.y=0
 	var right=camera.global_transform.basis.x
@@ -1370,3 +1383,34 @@ func add_torch(p: Vector3) -> void:
 	m.emission_enabled=true
 	m.emission=Color("#f5a052")
 	m.emission_energy_multiplier=1.4
+
+
+func movement_input() -> Vector2:
+	var v=Vector2(float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),float(Input.is_physical_key_pressed(KEY_S))-float(Input.is_physical_key_pressed(KEY_W)))
+	if is_instance_valid(mobile_controls) and mobile_controls.enabled:
+		v+=mobile_controls.movement
+	return v.limit_length(1.0)
+
+func setup_mobile() -> void:
+	var layer=CanvasLayer.new()
+	layer.layer=5
+	add_child(layer)
+	mobile_controls=preload("res://mobile_controls.gd").new()
+	layer.add_child(mobile_controls)
+	mobile_controls.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mobile_controls.setup(self)
+	update_mobile_layout()
+
+func update_mobile_layout() -> void:
+	var on=mobile_controls.enabled
+	desktop_help.visible=not on
+	var screen=get_viewport().get_visible_rect().size
+	var hud_root=hud.get_parent().get_parent().get_parent()
+	var panel=hud.get_parent().get_parent()
+	panel.position=Vector2(12,10)
+	map_label.visible=not on
+	compass.position=Vector2(screen.x-300,78) if on else Vector2(850,70)
+	action_label.position=Vector2(screen.x*0.36,screen.y-235) if on else Vector2(15,570)
+	menu.position=Vector2(maxf(12,(screen.x-580)/2),maxf(10,(screen.y-480)/2)) if on else Vector2(285,130)
+	var map=hud_root.get_child(hud_root.get_child_count()-1)
+	# Map visibility and position are owned by city_map.gd.
