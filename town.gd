@@ -1,6 +1,10 @@
 extends Node3D
 # Medieval Evil: original, self-contained isometric crime sandbox.
 var art = preload("res://art/medieval_art.gd").new()
+var life = preload("res://world_life.gd").new()
+var evade_time=0.0
+var strike_visual=0.0
+var guard_hit_flash=0.0
 const SAVE = "user://medieval_evil.cfg"
 const LIMIT = 39
 const INK = Color("#202c35")
@@ -203,7 +207,7 @@ func house(x: float,z: float,w: float,d: float,style: int) -> void:
 		for i in range(6):
 			box(n,Vector3(-w*0.42+i*w*0.168,1.9,d/2+0.48),Vector3(w*0.168,0.12,0.9),Color("#a75b45") if i%2==0 else Color("#dbca9e"),"cloth")
 	walls.append(Rect2(x-w/2,z-d/2,w,d))
-	houses.append({"node":n,"roof":roof})
+	houses.append({"node":n,"roof":roof,"bounds":Rect2(x-w/2,z-d/2,w,d),"roof_y":h+1.25})
 
 func point_of_interest(pos: Vector3, title: String, color: Color, kind: String, val: int=0) -> void:
 	var n = Node3D.new()
@@ -376,6 +380,7 @@ func load_progress() -> void:
 	if not weapons_owned.has(weapon): weapon=0
 	hq_owned=cfg.get_value("career","hq",[])
 	jailed=bool(cfg.get_value("career","jailed",false))
+	life.load_data(cfg)
 
 func save_progress() -> void:
 	var cfg = ConfigFile.new()
@@ -389,6 +394,7 @@ func save_progress() -> void:
 	cfg.set_value("career","weapon",weapon)
 	cfg.set_value("career","hq",hq_owned)
 	cfg.set_value("career","jailed",jailed)
+	life.save(cfg)
 	cfg.save(SAVE)
 
 func _ready() -> void:
@@ -432,6 +438,7 @@ func _ready() -> void:
 	camera.far=140.0
 	camera.make_current()
 	build_hud()
+	life.setup(self)
 	refresh_hq()
 	refresh_weapon()
 	if jailed: enter_jail(false)
@@ -490,7 +497,7 @@ func build_hud() -> void:
 	action_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	action_label.position=Vector2(15,570)
 	var help=make_label(root,14)
-	help.text="WASD Move  •  Shift Sprint  •  E Interact  •  Space Attack  •  G Ability  •  F Parry  •  Ctrl Dodge  •  Q/Tab Rotate  •  M Map"
+	help.text="WASD Move  •  Shift Sprint  •  E Interact  •  Space Attack  •  G Ability  •  F Parry  •  Ctrl Dodge  •  P Pickpocket  •  C Climb  •  M Map"
 	help.position=Vector2(15,616)
 	map_label=make_label(root,16)
 	map_label.position=Vector2(850,15)
@@ -642,6 +649,7 @@ func collect_job() -> bool:
 	return true
 
 func cash_out() -> void:
+	if run_loot>0: life.bank()
 	gold+=roundi(run_loot*(1.25 if hq_owned.has(2) else 1.0))
 	run_loot=0
 	if contract_active and target_down:
@@ -666,11 +674,20 @@ func interact() -> void:
 	if jailed:
 		jail_interact()
 		return
+	if life.indoor:
+		life.room_action()
+		return
+	if life.hiding:
+		life.emerge()
+		return
+	if not life.roof.is_empty() or life.leap_time>0: return
 	if collect_job(): return
+	if life.rob_caravan(): return
 	var o=nearest_object()
 	if o.is_empty():
 		say("Nothing nearby to interact with.",2)
 		return
+	if life.handle_object(o): return
 	match o.type:
 		"home":
 			if heat>12:
@@ -762,7 +779,7 @@ func refresh_weapon() -> void:
 		box(n,Vector3(0,length*0.76,0),Vector3(0.11,length*0.58,0.10),Color("#bdc6c6"))
 
 func special() -> void:
-	if jailed or ability_cd>0 or stamina<20: return
+	if jailed or life.indoor or life.hiding or not life.roof.is_empty() or ability_cd>0 or stamina<20: return
 	stamina-=20
 	ability_cd=8.0
 	match weapon:
@@ -789,14 +806,22 @@ func special() -> void:
 			attack()
 			say("Spear lunge.",2)
 
+func in_attack_arc(n: Node3D,reach: float) -> bool:
+	if not near(n,reach): return false
+	var d=n.position-player.position
+	if d.length()<1.2: return true
+	return player.transform.basis.z.dot(d.normalized())>0.30
+
 func attack() -> void:
-	if jailed: return
+	if jailed or life.indoor or life.hiding or not life.roof.is_empty() or life.leap_time>0: return
 	var w=WEAPONS[weapon]
 	if attack_cd>0 or stamina<w[5]: return
 	attack_cd=w[4]
 	stamina-=w[5]
 	attack_flash=0.13
-	if contract_active and not target_down and job_kind=="blade" and near(target,w[3]):
+	strike_visual=0.22
+	if life.hit_bounty(w[2],w[3]): return
+	if contract_active and not target_down and job_kind=="blade" and in_attack_arc(target,w[3]):
 		target_hp-=w[2]
 		if target_hp<=0:
 			target.queue_free()
@@ -810,12 +835,14 @@ func attack() -> void:
 	var dist=float(w[3])
 	for g in guards:
 		var d=player.position.distance_to(g.node.position)
-		if d<dist:
+		if d<dist and in_attack_arc(g.node,w[3]):
 			dist=d
 			nearest=g
 	if not nearest.is_empty():
 		nearest.hp-=w[2]
 		nearest.stun=0.65
+		nearest["windup"]=0.0
+		nearest.node.scale=Vector3(1.10,0.85,1.10)
 		crime(28,"Guard hit.")
 		if nearest.hp<=0:
 			nearest.node.queue_free()
@@ -852,6 +879,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			if menu_mode=="board" and job_page*5+i<job_options.size(): start_contract(job_options[job_page*5+i])
 			elif menu_mode=="shop" and i<4: buy(i)
 			elif menu_mode=="hq" and i<4: buy_hq(i)
+			elif menu_mode=="enterprise" and i<4: life.buy_enterprise(i)
 		return
 	if jailed:
 		if event.keycode==KEY_E: jail_interact()
@@ -864,8 +892,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_E: interact()
 		KEY_SPACE: attack()
 		KEY_G: special()
+		KEY_P: life.start_pick()
+		KEY_C: life.traverse()
 		KEY_F:
-			if stamina>=10:
+			if stamina>=10 and not life.indoor:
 				block_time=0.38
 				stamina-=10
 		KEY_M: map_open=not map_open
@@ -878,7 +908,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func update_camera() -> void:
 	var offset=Vector3(14,22,14).rotated(Vector3.UP,angle)
 	camera.position=player.position+offset
-	camera.look_at(player.position)
+	camera.look_at(player.position+Vector3(0,0.45,0))
 	camera.size=36 if map_open else 21
 	# Fade obstructing buildings without disabling their collision.
 	for h in houses:
@@ -905,7 +935,7 @@ func update_guard(g: Dictionary, dt: float, sprint: bool) -> bool:
 	if sees and (suspicious or heat>15):
 		g.suspicion=minf(100,g.suspicion+dt*(80 if heat>20 else 35))
 	else: g.suspicion=maxf(0,g.suspicion-dt*24)
-	var detected=sees and (g.suspicion>35 or heat>20) and smoke_time<=0
+	var detected=sees and (g.suspicion>35 or heat>20) and smoke_time<=0 and not life.concealment()
 	if detected:
 		g.state="pursuit"
 		last_seen=player.position
@@ -928,14 +958,27 @@ func update_guard(g: Dictionary, dt: float, sprint: bool) -> bool:
 		goal=g.goal
 	g.alert.text="!" if g.state=="pursuit" else "?" if g.state=="search" or g.suspicion>12 else ""
 	g.alert.visible=distance<12
-	if g.stun<=0: navigate(g,goal,speed,dt)
-	if detected and distance<1.35 and g.stun<=0:
-		if block_time>0:
-			g.stun=1.15
-			block_time=0
-			say("Parry! Guard staggered.",1.5)
-		else:
-			health=maxf(0,health-dt*18)
+	g["attack_wait"]=maxf(0,float(g.get("attack_wait",0))-dt)
+	g.node.scale=g.node.scale.lerp(Vector3.ONE,minf(1,dt*8))
+	if g.stun>0:
+		g["windup"]=0.0
+	elif g.get("windup",0.0)>0:
+		g.windup=maxf(0,g.windup-dt)
+		g.alert.text="!!"
+		if g.windup<=0:
+			g.attack_wait=1.15
+			if detected and distance<2.0 and evade_time<=0:
+				if block_time>0:
+					g.stun=1.25
+					block_time=0
+					say("Parry! Guard staggered.",1.5)
+				else:
+					health=maxf(0,health-(22 if g.elite else 13))
+					guard_hit_flash=0.18
+	elif detected and distance<1.75 and g.attack_wait<=0:
+		g["windup"]=0.42
+	else:
+		if g.stun<=0: navigate(g,goal,speed,dt)
 	return detected
 
 func _physics_process(dt: float) -> void:
@@ -943,6 +986,15 @@ func _physics_process(dt: float) -> void:
 	if jailed:
 		jail_tick(dt)
 		return
+	if life.indoor:
+		life.room_tick(dt)
+		return
+	evade_time=maxf(0,evade_time-dt)
+	strike_visual=maxf(0,strike_visual-dt)
+	guard_hit_flash=maxf(0,guard_hit_flash-dt)
+	var weapon_node=player.get_node_or_null("Weapon")
+	if weapon_node: weapon_node.rotation.x=sin(strike_visual/0.22*PI)*1.7
+	player.scale=Vector3(1.06,0.92,1.06) if guard_hit_flash>0 else Vector3.ONE
 	ability_cd=maxf(0,ability_cd-dt)
 	smoke_time=maxf(0,smoke_time-dt)
 	attack_cd=maxf(0,attack_cd-dt)
@@ -977,11 +1029,12 @@ func _physics_process(dt: float) -> void:
 		speed+=2.7
 		stamina=maxf(0,stamina-dt*16)
 	else: stamina=minf(100,stamina+dt*(31 if hq_owned.has(1) else 23))
-	if Input.is_physical_key_pressed(KEY_CTRL) and dodge_cd<=0 and stamina>=22 and motion.length()>0:
+	if Input.is_physical_key_pressed(KEY_CTRL) and dodge_cd<=0 and stamina>=22 and motion.length()>0 and not life.concealment():
 		stamina-=22
 		dodge_cd=0.7
+		evade_time=0.30
 		for i in range(7): move_actor(player,motion*0.26)
-	move_actor(player,motion*speed*dt)
+	if not life.move_override(motion*speed*dt,dt): move_actor(player,motion*speed*dt)
 	if contract_active and not target_down and is_instance_valid(target) and job_kind=="blade":
 		if target_hp < 60.0+float(JOBS[active_job][5].size())*40.0+(65 if active_job==9 else 0):
 			if target.position.distance_to(target_ai.goal)<0.7 or target.position.distance_to(player.position)<3:
@@ -1011,6 +1064,7 @@ func _physics_process(dt: float) -> void:
 		if p.distance_to(player.position)>7: make_guard(p,true)
 		backup_timer=9
 	if health<=0:
+		life.reset_attempt()
 		enter_jail(true)
 		return
 
@@ -1045,6 +1099,10 @@ func _physics_process(dt: float) -> void:
 	for item in objects:
 		item.marker.visible=not item.used and near(item.node,4)
 	map_label.text="%02d:%02d  |  %s\n%s  •  %s" % [int(clock_time),int(fmod(clock_time,1.0)*60),ROLES[outfit],WEAPONS[weapon][0],"G: Ready" if ability_cd<=0 else "G: "+str(ceili(ability_cd))+"s"]
+	life.tick(dt)
+	if life.hiding: action_label.text="[E] Emerge"
+	elif not life.roof.is_empty(): action_label.text="[C] Leap / descend"
+	elif not life.nearest_citizen().is_empty() and action_label.text=="": action_label.text="[P] Pickpocket"
 
 
 func refresh_hq() -> void:
